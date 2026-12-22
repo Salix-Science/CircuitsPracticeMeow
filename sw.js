@@ -5,7 +5,7 @@
 // GitHub Pages will serve it at https://circuitspractice.org/sw.js
 // which gives it scope over the entire origin.
 
-const CACHE_NAME = 'pyodide-v0.26.4-sympy-v2';
+const CACHE_NAME = 'pyodide-v0.26.4-sympy-v3';
 
 // All Pyodide core assets for v0.26.4
 const PYODIDE_BASE = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';

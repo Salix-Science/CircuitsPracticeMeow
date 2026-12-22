@@ -34,6 +34,7 @@ const featureScripts = [
   'js/ratings.js',
   'js/adminlog.js',
   'js/mountaineditor.js',
+  'js/clearstudents.js',
 ];
 
 function loadScript(src) {
