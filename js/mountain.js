@@ -18,7 +18,7 @@
   'use strict';
 
   const LOG = '[mountain]';
-  const MOUNTAIN_BUILD_TAG = 'mtn-2026-12-22-folders';
+  const MOUNTAIN_BUILD_TAG = 'mtn-2026-12-22-ratingfix';
   if (window.MTN_DEBUG === undefined) window.MTN_DEBUG = true;
   function mtndbg(...a) { if (window.MTN_DEBUG) console.log(LOG, ...a); }
   console.log('[BUILD] mountain.js loaded — build tag:', MOUNTAIN_BUILD_TAG);
@@ -27,15 +27,14 @@
   // ── Progress signal ─────────────────────────────────────────────────
   // A problem counts as solved if ANY of these are true:
   //   • solved this session (captured via showDifficultyRating wrapper)
-  //   • the user rated its difficulty (rating UI only appears after a solve)
+  //   • the user answered the after-solve difficulty prompt (diffRatings)
   //   • an assignment attemptLog entry for it is marked correct
   function solvedSet() {
     const s = new Set(window._mtnSolved);
     const u = window.DB?.users?.[window.S?.user];
     if (u) {
-      if (u.probRatings && typeof u.probRatings === 'object') {
-        Object.keys(u.probRatings).forEach(pid => s.add(pid));
-      }
+      // probRatings is deliberately NOT a signal: those stars can be clicked
+      // without solving. diffRatings only appears after a correct answer.
       if (u.diffRatings && typeof u.diffRatings === 'object') {
         Object.keys(u.diffRatings).forEach(pid => s.add(pid));
       }
