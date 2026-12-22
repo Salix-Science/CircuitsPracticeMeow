@@ -1,0 +1,117 @@
+/* webwork.css — flat, dark, WeBWorK-style layout.
+   Loads AFTER styles.css. Colours live in styles.css :root; this file only
+   handles layout (left main menu, course folder tables, problem page) and
+   strips the decorative glow/letter-spacing. */
+
+:root { --webwork-css-build: "ww-2026-12-22-a"; --menu-w: 176px; }
+
+body { background-image: none; }
+
+/* ── Flatten decoration ── */
+.topbar-wordmark, .wordmark, .home-hero-title, .blog-hero-title, .post-title { text-shadow: none; letter-spacing: 0; font-weight: 600; }
+.nav-tab, .topic-title, .prob-title-el, .assign-name, .blog-card-title, .folder-name,
+.post-content h1, .post-content h2, .chart-title { letter-spacing: 0; }
+.btn-accent, .avatar { background: var(--accent3); box-shadow: none; }
+.btn-accent:hover { background: #2f6fac; opacity: 1; }
+.btn-gold { background: #7a5a10; }
+.prob-head, .grade-shell-head { background: var(--bg3); }
+.prog-fill, .home-assign-bar-inner { background: var(--accent); }
+.pill, .filter-chip { border-radius: var(--r); }
+.blog-card:hover { transform: none; }
+#screen-auth, #screen-verify { background: var(--bg); }
+
+.btn:focus-visible, .nav-tab:focus-visible, .cf-folder > summary:focus-visible, .cf-link:focus-visible, .cf-num:focus-visible {
+  outline: 2px solid var(--accent2); outline-offset: 1px;
+}
+
+/* ── Header bar + left main menu ── */
+.topbar { background: #12304d; border-bottom: 1px solid #1f4a73; backdrop-filter: none; height: 49px; padding: 0 16px; }
+.topbar-wordmark { color: #fff; font-size: 17px; }
+.topbar-right > span:not(.pill) { color: #c9d6e3 !important; }
+.nav-tabs {
+  position: fixed; top: 49px; left: 0; bottom: 0; width: var(--menu-w);
+  flex-direction: column; gap: 0; margin: 0; padding: 10px 0;
+  background: var(--bg2); border-right: 1px solid var(--border); overflow-y: auto;
+}
+.nav-tabs::before { content: 'Main Menu'; padding: 4px 14px 8px; font-size: 12px; font-weight: 700; color: var(--text3); }
+.nav-tab { padding: 8px 14px; border-radius: 0; border: 0; text-align: left; font-size: 14px; font-weight: 400; color: var(--accent2); transition: none; }
+.nav-tab:hover { color: var(--accent2); text-decoration: underline; background: var(--bg3); }
+.nav-tab.active { border: 0; background: var(--accent3); color: #fff; font-weight: 600; }
+#screen-app > [id^="view-"] { margin-left: var(--menu-w); }
+
+/* ── Home / blog: left-aligned, plain ── */
+.home-outer, .blog-reader, .post-view { margin: 0; max-width: 900px; padding: 1.5rem; }
+.home-hero, .blog-hero { text-align: left; padding-bottom: 12px; margin-bottom: 1.25rem; }
+.home-hero-title, .blog-hero-title, .post-title { font-size: 24px; color: var(--text); }
+.home-hero-sub { display: none; }
+.home-stat { flex-direction: row; justify-content: center; gap: 7px; padding: 9px 8px; }
+.home-stat-val { font-size: 15px; }
+.home-stat-lbl { font-size: 12px; text-transform: none; letter-spacing: 0; }
+.home-section-head { background: var(--bg3); font-size: 14px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.assign-list { max-width: 900px; gap: 8px; }
+
+/* These views set their width and title styles inline, hence !important. */
+#view-progress > *, #view-calendar > *, #view-profile > * { margin-left: 0 !important; margin-right: 0 !important; }
+#screen-app [style*="--font-display"] { letter-spacing: 0 !important; font-weight: 600 !important; color: var(--text) !important; }
+
+/* ── Practice: folders are the page, so the duplicate sidebar goes ── */
+#view-practice .app-layout { display: block; }
+#practice-sidebar { display: none; }
+.cf-wrap, .practice-pane { max-width: 900px; padding: 1.5rem; }
+.cf-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.cf-title { font-size: 24px; font-weight: 600; line-height: 1.25; color: var(--text); }
+.cf-sub { font-size: 13px; color: var(--text3); margin-top: 3px; }
+.cf-mile { font-size: 16px; font-weight: 600; color: var(--text); margin: 24px 0 8px; }
+
+.cf-folder { border: 1px solid var(--border); background: var(--bg2); margin-bottom: 6px; }
+.cf-folder > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; list-style: none; background: var(--bg3); }
+.cf-folder > summary::-webkit-details-marker { display: none; }
+.cf-folder > summary:hover { background: var(--bg4); }
+.cf-folder[open] > summary { border-bottom: 1px solid var(--border); }
+.cf-ico { color: var(--accent); font-size: 18px; flex-shrink: 0; }
+.cf-ico .ti-folder-open, .cf-folder[open] .ti-folder { display: none; }
+.cf-folder[open] .cf-ico .ti-folder-open { display: inline; }
+.cf-name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; color: var(--accent2); overflow-wrap: anywhere; }
+.cf-count { font-size: 13px; color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cf-count.is-done { color: var(--green); }
+
+.cf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cf-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--text3); padding: 7px 14px; border-bottom: 1px solid var(--border); }
+.cf-table td { padding: 7px 14px; border-bottom: 1px solid var(--border); color: var(--text2); }
+.cf-table tr:last-child td { border-bottom: 0; }
+.cf-table tbody tr:hover td { background: var(--bg3); }
+.cf-table .cf-c-num { width: 56px; color: var(--text3); font-variant-numeric: tabular-nums; }
+.cf-table .cf-c-status { width: 124px; white-space: nowrap; }
+.cf-table .is-done { color: var(--green); }
+.cf-table .is-todo { color: var(--text3); }
+.cf-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent2); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.cf-link:hover { text-decoration: underline; }
+.cf-empty { padding: 3rem 1rem; text-align: center; color: var(--text3); }
+
+/* ── Problem page ── */
+.cf-crumb { font-size: 13px; color: var(--text3); }
+.cf-nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.cf-nums { display: flex; gap: 4px; flex-wrap: wrap; }
+.cf-num { min-width: 34px; height: 32px; padding: 0 8px; border: 1px solid var(--border2); border-radius: var(--r); background: var(--bg2); color: var(--accent2); font: inherit; font-size: 13px; cursor: pointer; }
+.cf-num:hover { background: var(--bg4); }
+.cf-num.is-done { color: var(--green); border-color: #2c7a48; }
+.cf-num.is-current { background: var(--accent3); border-color: var(--accent); color: #fff; font-weight: 700; }
+.prob-title-el { font-size: 15px; font-weight: 600; color: var(--text); }
+.question-text { font-size: 15px; }
+.circuit-wrap img { max-height: 260px; }
+.circuit-wrap:not(:has(img)) { display: none; }
+
+@media (max-width: 860px) {
+  .topbar { height: auto; flex-wrap: wrap; padding: 8px 12px 0; }
+  .nav-tabs { position: static; order: 3; width: calc(100% + 24px); margin: 0 -12px; padding: 0; flex-direction: row; overflow-x: auto; border-right: 0; border-top: 1px solid var(--border); }
+  .nav-tabs::before { display: none; }
+  .nav-tab { flex-shrink: 0; padding: 10px 12px; }
+  #topbar-name { display: none; }
+  #screen-app > [id^="view-"] { margin-left: 0; }
+  .cf-wrap, .practice-pane, .home-outer, .blog-reader, .post-view { padding: 1rem; }
+  .home-stats-bar { flex-wrap: wrap; }
+  .home-stat { flex: 1 0 50%; border-right: 0; }
+  .cf-table th, .cf-table td { padding: 9px 10px; }
+  .cf-table .cf-c-num { width: 38px; }
+  .cf-table .cf-c-status { width: 100px; }
+}

@@ -1,137 +1,28 @@
-/* mountain.js — Practice "mountain" view.
-   A single continuous ascending trail across ALL folders (DB order), in
-   chronological study order. Every peak is clickable; progress is shown but
-   nothing is locked. Becomes the practice landing, with a toggle back to the
-   classic list.
+/* mountain.js — Practice "course folders" view.
+   Folders in course order, first topic at the top, each expanding to a table
+   of its problems and readings. Nothing is locked.
+
+   The file, window.MTN and config/mountain keep their old "mountain" names so
+   the saved route, firestore.rules and the audit log all keep working.
 
    DESIGN CONSTRAINTS (why this file is additive-only):
    - Never rewrites practice.js. It wraps three globals (buildPracticeSidebar,
      renderFolderProblem, showDifficultyRating) once they exist.
-   - Reads colors/fonts only from CSS variables, so it tracks the live theme.
+   - Styles live in css/webwork.css (.cf-*), colours in styles.css :root.
    - No new persisted Firestore fields, so firebase.js whitelists are untouched.
 
-   Wiring (done outside this file):
-   1. main.js  → add 'js/mountain.js' to the parallel featureScripts array.
-   2. app.js   → in showView(), add:  if(v==='practice') window.enterPracticeView?.();
+   Debugging: MTN.diag() · MTN.sections() · window.MTN_DEBUG = false to silence.
 */
 
 (function () {
   'use strict';
 
   const LOG = '[mountain]';
-  const MODE_KEY = 'mtn_view_mode';           // 'mountain' | 'list'
+  const MOUNTAIN_BUILD_TAG = 'mtn-2026-12-22-folders';
+  if (window.MTN_DEBUG === undefined) window.MTN_DEBUG = true;
+  function mtndbg(...a) { if (window.MTN_DEBUG) console.log(LOG, ...a); }
+  console.log('[BUILD] mountain.js loaded — build tag:', MOUNTAIN_BUILD_TAG);
   window._mtnSolved = window._mtnSolved || new Set();  // session solves
-  window._fromMountain = window._fromMountain || false;
-
-  // ── Self-injected styles ────────────────────────────────────────────
-  // Injected once so there's no separate stylesheet to wire up. Colours/fonts
-  // come only from theme variables, so this tracks the live copper/graphite
-  // theme automatically.
-  const STYLE_ID = 'mtn-styles';
-  const CSS = `
-.mtn-wrap{padding:1.25rem 1rem 3rem;max-width:760px;margin:0 auto;}
-.mtn-header{position:sticky;top:0;z-index:4;background:linear-gradient(var(--bg) 70%,transparent);padding:0 0 12px;margin-bottom:6px;}
-.mtn-header-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;}
-.mtn-h-title{font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:.04em;color:var(--accent2);}
-.mtn-h-sub{font-size:12px;color:var(--text3);margin-top:2px;font-family:var(--mono);}
-.mtn-h-pct{font-family:var(--mono);font-size:26px;font-weight:700;color:var(--green);line-height:1;}
-.mtn-h-pct span{font-size:13px;color:var(--text4);margin-left:1px;}
-.mtn-bar{height:5px;border-radius:999px;background:var(--bg3);overflow:hidden;margin-top:10px;border:.5px solid var(--border);}
-.mtn-bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent3),var(--accent),var(--green));transition:width .5s cubic-bezier(.4,0,.2,1);}
-.mtn-trail{position:relative;padding:8px 0 0;}
-.mtn-spine{position:absolute;top:0;bottom:0;left:50%;width:3px;transform:translateX(-50%);background:repeating-linear-gradient(var(--border2) 0 8px,transparent 8px 15px);border-radius:3px;}
-.mtn-summit{position:relative;text-align:center;padding-top:8px;margin-bottom:10px;color:var(--text4);}
-.mtn-summit.is-solved{color:var(--green);}
-.mtn-summit-svg{width:118px;height:auto;display:inline-block;}
-.mtn-summit-label{font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:currentColor;margin-top:4px;}
-.mtn-base{position:relative;text-align:center;padding-top:12px;margin-top:6px;}
-.mtn-base-dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--bg3);border:2px solid var(--border2);vertical-align:middle;}
-.mtn-base-label{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--text4);margin-top:6px;}
-.mtn-camp{position:relative;display:flex;align-items:center;gap:10px;margin:6px 0;z-index:2;}
-.mtn-camp-line{flex:1;height:.5px;background:var(--border);}
-.mtn-camp-label{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-display);font-size:12px;font-weight:600;letter-spacing:.05em;color:var(--text2);background:var(--bg2);border:.5px solid var(--border);padding:5px 12px;border-radius:999px;white-space:nowrap;}
-.mtn-camp-label i{color:var(--accent);font-size:12px;}
-.mtn-camp-count{font-family:var(--mono);font-size:10px;color:var(--text4);font-weight:400;}
-.mtn-node{position:relative;z-index:3;display:flex;align-items:center;gap:12px;width:calc(50% - 4px);box-sizing:border-box;padding:11px 14px;margin:10px 0;background:var(--bg2);border:.5px solid var(--border);border-radius:var(--r2);cursor:pointer;text-align:left;font-family:var(--font);color:var(--text2);transition:transform .15s,border-color .2s,background .2s,box-shadow .2s;}
-.mtn-left{margin-right:auto;flex-direction:row;}
-.mtn-right{margin-left:auto;flex-direction:row-reverse;text-align:right;}
-.mtn-node:hover{transform:translateY(-1px);border-color:var(--border2);background:var(--bg3);}
-.mtn-node:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
-.mtn-branch{position:absolute;top:50%;height:2px;width:24px;background:var(--border2);transform:translateY(-50%);}
-.mtn-left .mtn-branch{right:-24px;}
-.mtn-right .mtn-branch{left:-24px;}
-.mtn-dot{position:absolute;top:50%;width:9px;height:9px;border-radius:50%;background:var(--bg);border:2px solid var(--border2);transform:translateY(-50%);}
-.mtn-left .mtn-dot{right:-28px;}
-.mtn-right .mtn-dot{left:-28px;}
-.mtn-marker{flex-shrink:0;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-family:var(--mono);font-size:13px;font-weight:700;background:var(--bg3);border:1.5px solid var(--border2);color:var(--text3);}
-.mtn-body{display:flex;flex-direction:column;gap:2px;min-width:0;}
-.mtn-title{font-size:13px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.mtn-meta{font-family:var(--mono);font-size:10px;color:var(--text4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.mtn-node.is-solved{border-color:var(--green-border);background:var(--green-bg);}
-.mtn-node.is-solved .mtn-marker{background:var(--green-bg);border-color:var(--green);color:var(--green);}
-.mtn-node.is-solved .mtn-dot,.mtn-node.is-solved .mtn-branch{background:var(--green);border-color:var(--green);}
-.mtn-node.is-solved .mtn-meta{color:var(--green);}
-.mtn-node.is-next{border-color:var(--gold,var(--warn));box-shadow:0 0 0 3px rgba(232,201,107,.12);}
-.mtn-node.is-next .mtn-marker{background:var(--bg3);border-color:var(--gold,var(--warn));color:var(--gold,var(--warn));animation:mtn-pulse 2s ease-in-out infinite;}
-.mtn-node.is-next .mtn-meta{color:var(--gold,var(--warn));}
-@keyframes mtn-pulse{0%,100%{box-shadow:0 0 0 0 rgba(232,201,107,.5);}50%{box-shadow:0 0 0 6px rgba(232,201,107,0);}}
-.mtn-way{position:relative;z-index:3;display:flex;align-items:flex-start;gap:12px;width:calc(100% - 72px);box-sizing:border-box;margin:14px auto;padding:12px 15px;background:var(--bg3);border:.5px dashed var(--border2);border-radius:var(--r2);cursor:pointer;text-align:left;font-family:var(--font);color:var(--text2);transition:transform .15s,border-color .2s,background .2s;}
-.mtn-way:hover{transform:translateY(-1px);border-color:var(--accent);background:var(--bg5);}
-.mtn-way:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
-.mtn-way-icon{flex-shrink:0;width:28px;height:28px;border-radius:var(--r);display:grid;place-items:center;background:var(--bg2);border:1px solid var(--border2);color:var(--accent2);font-size:15px;}
-.mtn-way-body{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;}
-.mtn-way-kicker{font-family:var(--mono);font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent2);}
-.mtn-way-title{font-size:13px;font-weight:600;color:var(--text);line-height:1.35;}
-.mtn-way-excerpt{font-size:11px;color:var(--text4);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-.mtn-way.is-read{border-style:solid;border-color:var(--border);opacity:.72;}
-.mtn-way.is-read .mtn-way-icon{color:var(--green);border-color:var(--green-border);background:var(--green-bg);}
-.mtn-way.is-read .mtn-way-kicker{color:var(--text4);}
-.mtn-camp.is-milestone .mtn-camp-label{background:var(--bg3);border-color:var(--border2);color:var(--accent2);letter-spacing:.09em;text-transform:uppercase;font-size:11px;}
-.mtn-camp.is-milestone .mtn-camp-label i{color:var(--accent2);}
-.mtn-toggle{display:flex;gap:4px;padding:4px;margin-bottom:10px;background:var(--bg3);border:.5px solid var(--border);border-radius:var(--r2);}
-.mtn-tg-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 8px;border:none;border-radius:var(--r);background:transparent;color:var(--text3);cursor:pointer;font-family:var(--font);font-size:11px;font-weight:600;transition:all .2s;}
-.mtn-tg-btn i{font-size:13px;}
-.mtn-tg-btn:hover{color:var(--text2);}
-.mtn-tg-btn.active{background:var(--bg);color:var(--accent2);box-shadow:var(--glow);}
-.mtn-back{align-self:flex-start;margin-bottom:4px;}
-.mtn-empty{text-align:center;padding:4rem 1.5rem;color:var(--text3);}
-.mtn-empty-icon{font-size:40px;opacity:.6;}
-.mtn-empty-title{font-family:var(--font-display);font-size:18px;color:var(--text2);margin-top:10px;}
-.mtn-empty-sub{font-size:12px;color:var(--text4);margin-top:6px;max-width:340px;margin-inline:auto;}
-.mtn-list-hint{display:flex;align-items:center;gap:8px;justify-content:center;padding:3rem 1rem;color:var(--text4);font-size:12px;font-family:var(--mono);}
-@media(max-width:620px){
-  .mtn-spine{left:19px;}
-  .mtn-node{width:100%;margin-left:38px;flex-direction:row;text-align:left;}
-  .mtn-right{flex-direction:row;text-align:left;}
-  .mtn-left .mtn-branch,.mtn-right .mtn-branch{left:-19px;right:auto;width:19px;}
-  .mtn-left .mtn-dot,.mtn-right .mtn-dot{left:-23px;right:auto;}
-  .mtn-camp{margin-left:0;}
-  .mtn-way{width:calc(100% - 38px);margin-left:38px;margin-right:0;}
-}
-@media(prefers-reduced-motion:reduce){
-  .mtn-node,.mtn-bar-fill{transition:none;}
-  .mtn-node.is-next .mtn-marker{animation:none;}
-}`;
-
-  function injectStyles() {
-    if (document.getElementById(STYLE_ID)) return;
-    const el = document.createElement('style');
-    el.id = STYLE_ID;
-    el.textContent = CSS;
-    (document.head || document.documentElement).appendChild(el);
-    console.log(LOG, 'styles injected');
-  }
-
-  // ── Mode persistence ────────────────────────────────────────────────
-  function getMode() {
-    let m = 'mountain';
-    try { m = localStorage.getItem(MODE_KEY) || 'mountain'; } catch (e) {}
-    return m === 'list' ? 'list' : 'mountain';
-  }
-  function setMode(m) {
-    try { localStorage.setItem(MODE_KEY, m); } catch (e) {}
-    console.log(LOG, 'mode →', m);
-  }
 
   // ── Progress signal ─────────────────────────────────────────────────
   // A problem counts as solved if ANY of these are true:
@@ -174,14 +65,13 @@
       (f.problemIds || []).includes(probId));
     if (!onTrail) {
       console.warn(LOG, 'solved problem', probId, 'is not in any folder — ' +
-        'it has no peak on the trail and progress will not change.');
+        'it has no row in the course order and progress will not change.');
     }
 
     // Repaint only if the trail itself is what's on screen — never yank a
     // student out of the problem card they just solved.
-    if (document.getElementById('mtn-trail')) {
-      window.renderMountain();
-    }
+    if (document.getElementById('cf-index')) window.renderMountain();
+    else renderNums();
   };
 
   // ── Read-tracking for waypoints (blog posts on the trail) ───────────
@@ -206,7 +96,7 @@
 
   // ── Authored structure store (config/mountain) ──────────────────────
   // null  = not loaded yet, or no authored structure exists → derived mode
-  // array = authored node list, index 0 = trailhead (bottom of the climb)
+  // array = authored node list, index 0 = start of the course
   window._mtnStructure = window._mtnStructure || null;
   let _structLoaded = false;
 
@@ -305,7 +195,8 @@
   // MTN.diag() in the console: shows exactly which signals mark each peak
   // solved, so a "why isn't this lit?" question is answerable in one call.
   window.MTN = {
-    tag: 'mtn-2026-07-28-editor',
+    tag: MOUNTAIN_BUILD_TAG,
+    sections: () => groupNodes(orderedNodes()),
     loadStructure, saveStructure, clearStructure, sanitizeStructure,
     resolve: (s) => resolveStructure(s || window._mtnStructure || []),
     derived: derivedNodes,
@@ -371,7 +262,7 @@
   //   DERIVED  — no config/mountain. Original behaviour: folder order, every
   //              enabled problem, no posts. This is the safety net, so the
   //              trail keeps working if the doc is missing or unreadable.
-  // Either way index 0 = trailhead (rendered at the BOTTOM).
+  // Either way index 0 = start of the course (rendered at the TOP).
 
   function _probById(id)   { return (window.DB?.problems || []).find(p => p.id === id); }
   function _postById(id)   { return (window.DB?.posts    || []).find(p => p.id === id); }
@@ -395,7 +286,7 @@
         if (p.enabled === false) return;        // disabled problems stay hidden
         const f = (n.fid && _folderById(n.fid)) ||
                   (window.DB?.folders || []).find(x => (x.problemIds || []).includes(p.id)) ||
-                  { id: '', name: 'Trail' };
+                  { id: '', name: 'Other problems' };
         out.push({ kind: 'prob', prob: p, folder: f, nid: n.id });
 
       } else if (n.kind === 'post') {
@@ -463,181 +354,195 @@
     return nodes;
   }
 
-  // ── Summit SVG — everything inside a positive viewBox, explicit size so it
-  //    can never balloon even before styles apply. ─────────────────────────
-  function summitSVG() {
-    return `<svg class="mtn-summit-svg" width="120" height="80" viewBox="0 0 120 80" aria-hidden="true">
-      <polygon points="60,22 100,76 20,76" fill="var(--bg3)" stroke="var(--border2)" stroke-width="1.5"/>
-      <polygon points="60,22 74,44 60,38 46,44" fill="var(--bg5)"/>
-      <line x1="60" y1="22" x2="60" y2="6" stroke="var(--gold, var(--warn))" stroke-width="2"/>
-      <polygon points="60,6 60,17 79,11.5" fill="var(--gold, var(--warn))"/>
-    </svg>`;
+  // ── Course folders (main render) ────────────────────────────────────
+  // Turns the flat node list into ordered sections, top = start of course:
+  //   {type:'mile',  label}            milestone heading
+  //   {type:'group', key, label, items} one collapsible folder
+  // Loose problems (placed individually by the admin) join the folder above
+  // when they belong to it, otherwise they open a section for their own folder.
+  function groupNodes(nodes) {
+    const out = [];
+    let cur = null;
+    let intro = [];                      // notes placed before any folder
+    const open = (label, folder, key) => {
+      cur = { type: 'group', key, label, folder, items: intro };
+      intro = [];
+      out.push(cur);
+    };
+    const flushIntro = () => { if (intro.length) open('Reading', null, 'read:' + intro[0].post.id); };
+
+    nodes.forEach((n, i) => {
+      if (n.kind === 'camp' && n.milestone) {
+        flushIntro();
+        cur = null;
+        out.push({ type: 'mile', label: n.label });
+      } else if (n.kind === 'camp') {
+        const f = n.folder || nodes[i + 1]?.folder || null;
+        open(n.label, f, 'camp:' + (n.nid || f?.id || i));
+      } else if (n.kind === 'post') {
+        (cur ? cur.items : intro).push(n);
+      } else {
+        const fits = cur && ((cur.folder?.problemIds || []).includes(n.prob.id) || cur.folder?.id === n.folder.id);
+        if (!fits) open(n.folder.name, n.folder, 'loose:' + (n.nid || n.prob.id));
+        cur.items.push(n);
+      }
+    });
+    flushIntro();
+    return out;
   }
 
-  // ── Main render ─────────────────────────────────────────────────────
-  window.renderMountain = function renderMountain() {
+  function enabledIds(folder) {
+    return (folder?.problemIds || []).filter(pid => {
+      const p = _probById(pid);
+      return p && p.enabled !== false;
+    });
+  }
+
+  const _openState = new Map();          // folder key → open?, for this session
+
+  window.renderMountain = function renderMountain(focusProbId) {
     const main = document.getElementById('practice-main');
     if (!main) { console.warn(LOG, 'no #practice-main'); return; }
 
     const nodes = orderedNodes();
     const solved = solvedSet();
     const read = readPosts();
+    const sections = groupNodes(nodes);
     const probNodes = nodes.filter(n => n.kind === 'prob');
-    const postNodes = nodes.filter(n => n.kind === 'post');
     const total = probNodes.length;
     const done = probNodes.filter(n => solved.has(n.prob.id)).length;
-    const readDone = postNodes.filter(n => read.has(n.post.id)).length;
+    const next = probNodes.find(n => !solved.has(n.prob.id)) || null;
+    mtndbg('render:', sections.length, 'sections ·', `${done}/${total} solved · next =`, next ? next.prob.title : '(all done)');
 
-    if (!total && !postNodes.length) {
-      main.innerHTML = `<div class="mtn-empty">
-        <div class="mtn-empty-icon">⛰</div>
-        <div class="mtn-empty-title">No trail yet</div>
-        <div class="mtn-empty-sub">Add problems to a topic folder in the Editor and they'll appear here as a climb. Admins can arrange the route under Editor → Mountain.</div>
-      </div>`;
-      console.log(LOG, 'render: empty');
+    if (!nodes.length) {
+      main.innerHTML = '<div class="cf-empty">No problems yet. Check back soon.</div>';
       return;
     }
 
-    // Number problems 1..total by TRAIL POSITION (ascending). A problem can
-    // appear in several folders, so we number each occurrence by where it sits
-    // on the climb — NOT by problem id (that made later copies steal numbers).
-    let k = 0;
-    nodes.forEach(n => { if (n.kind === 'prob') { k += 1; n._num = k; } });
-
-    // "next" = the lowest-position unsolved occurrence = where the student is.
-    const nextNode = probNodes.find(n => !solved.has(n.prob.id)) || null;
-    const nextNum = nextNode ? nextNode._num : -1;
-    console.log(LOG, `render: ${done}/${total} solved · next = ` +
-      (nextNode ? `#${nextNum} ${nextNode.prob.title}` : '— (summit reached)'));
-
-    // Build rows top→bottom visually, so reverse the ascending order.
-    const visual = nodes.slice().reverse();
-
-    const rowsHTML = visual.map(n => {
-      if (n.kind === 'camp') {
-        return `<div class="mtn-camp${n.milestone ? ' is-milestone' : ''}">
-          <span class="mtn-camp-line"></span>
-          <span class="mtn-camp-label">
-            <i class="ti ${escHtml(n.icon || 'ti-flag')}"></i>${escHtml(n.label)}
-            ${n.count ? `<span class="mtn-camp-count">${n.count} peak${n.count !== 1 ? 's' : ''}</span>` : ''}
-          </span>
-          <span class="mtn-camp-line"></span>
-        </div>`;
-      }
+    const row = (n, i, folder) => {
       if (n.kind === 'post') {
-        const po = n.post;
-        const isRead = read.has(po.id);
-        return `<button type="button"
-            class="mtn-way ${isRead ? 'is-read' : ''}"
-            data-postid="${escHtml(po.id)}"
-            aria-label="Read ${escHtml(po.title)}${isRead ? ' (already read)' : ''}">
-          <span class="mtn-way-icon"><i class="ti ${isRead ? 'ti-book' : 'ti-book-2'}"></i></span>
-          <span class="mtn-way-body">
-            <span class="mtn-way-kicker">${isRead ? 'Read' : 'Trail note'}${po.status === 'draft' ? ' · draft' : ''}</span>
-            <span class="mtn-way-title">${escHtml(po.title)}</span>
-            ${po.excerpt ? `<span class="mtn-way-excerpt">${escHtml(po.excerpt)}</span>` : ''}
-          </span>
-        </button>`;
+        const isRead = read.has(n.post.id);
+        return `<tr><td class="cf-c-num"><i class="ti ti-file-text" aria-label="Reading"></i></td>
+          <td><button type="button" class="cf-link" data-postid="${escHtml(n.post.id)}">${escHtml(n.post.title)}</button>${n.post.status === 'draft' ? ' <span class="pill pill-warn">draft</span>' : ''}</td>
+          <td class="cf-c-status ${isRead ? 'is-done' : 'is-todo'}">${isRead ? 'Read' : 'Not read'}</td></tr>`;
       }
-      const p = n.prob;
-      const num = n._num;
-      const isSolved = solved.has(p.id);
-      const isNext = num === nextNum;
-      const side = num % 2 === 0 ? 'right' : 'left';
-      const stateCls = isSolved ? 'is-solved' : (isNext ? 'is-next' : 'is-todo');
-      const marker = isSolved
-        ? '<i class="ti ti-check"></i>'
-        : (isNext ? '<i class="ti ti-hiking"></i>' : String(num));
-      const meta = isSolved ? 'Cleared'
-        : (isNext ? 'You are here' : escHtml(n.folder.name));
-      return `<button type="button"
-          class="mtn-node mtn-${side} ${stateCls}"
-          data-fid="${escHtml(n.folder.id)}"
-          data-pid="${escHtml(p.id)}"
-          ${isNext ? 'data-next="1"' : ''}
-          aria-label="Open ${escHtml(p.title)}${isSolved ? ' (cleared)' : ''}">
-        <span class="mtn-branch"></span>
-        <span class="mtn-dot"></span>
-        <span class="mtn-marker">${marker}</span>
-        <span class="mtn-body">
-          <span class="mtn-title">${escHtml(p.title)}</span>
-          <span class="mtn-meta">${meta}</span>
-        </span>
-      </button>`;
+      const ok = solved.has(n.prob.id);
+      const pos = enabledIds(folder).indexOf(n.prob.id);
+      return `<tr><td class="cf-c-num">${(pos >= 0 ? pos : i) + 1}</td>
+        <td><button type="button" class="cf-link" data-fid="${escHtml(n.folder.id)}" data-pid="${escHtml(n.prob.id)}">${escHtml(n.prob.title)}</button></td>
+        <td class="cf-c-status ${ok ? 'is-done' : 'is-todo'}">${ok ? 'Solved' : 'Not solved'}</td></tr>`;
+    };
+
+    const html = sections.map(s => {
+      if (s.type === 'mile') return `<h2 class="cf-mile">${escHtml(s.label)}</h2>`;
+      const probs = s.items.filter(n => n.kind === 'prob');
+      const nDone = probs.filter(n => solved.has(n.prob.id)).length;
+      const focus = focusProbId && probs.some(n => n.prob.id === focusProbId);
+      const isOpen = focus || (_openState.has(s.key) ? _openState.get(s.key) : s.items.includes(next));
+      return `<details class="cf-folder" data-key="${escHtml(s.key)}" ${isOpen ? 'open' : ''} ${focus ? 'data-focus' : ''}>
+        <summary>
+          <span class="cf-ico" aria-hidden="true"><i class="ti ti-folder"></i><i class="ti ti-folder-open"></i></span>
+          <span class="cf-name">${escHtml(s.label)}</span>
+          ${probs.length ? `<span class="cf-count ${nDone === probs.length ? 'is-done' : ''}">${nDone} of ${probs.length} solved</span>` : ''}
+        </summary>
+        <table class="cf-table">
+          <thead><tr><th class="cf-c-num">#</th><th>Name</th><th class="cf-c-status">Status</th></tr></thead>
+          <tbody>${s.items.map((n, i) => row(n, i, s.folder)).join('')}</tbody>
+        </table>
+      </details>`;
     }).join('');
 
-    const pct = total ? Math.round((done / total) * 100) : 0;
-    const summitState = done >= total ? 'is-solved' : 'is-todo';
-
-    main.innerHTML = `
-      <div class="mtn-wrap">
-        <div class="mtn-header">
-          <div class="mtn-header-top">
-            <div>
-              <div class="mtn-h-title">The Climb</div>
-              <div class="mtn-h-sub">${done} of ${total} peaks cleared${postNodes.length ? ` · ${readDone}/${postNodes.length} notes read` : ''}${nextNode ? ` · next: ${escHtml(nextNode.prob.title)}` : ' · summit reached'}</div>
-            </div>
-            <div class="mtn-h-pct">${pct}<span>%</span></div>
-          </div>
-          <div class="mtn-bar"><div class="mtn-bar-fill" style="width:${pct}%"></div></div>
+    main.innerHTML = `<div class="cf-wrap" id="cf-index">
+      <div class="cf-head">
+        <div>
+          <h1 class="cf-title">Practice Problems</h1>
+          <div class="cf-sub">${done} of ${total} solved</div>
         </div>
+        ${next ? `<button type="button" class="btn btn-accent" id="cf-continue">${done ? 'Continue' : 'Start'}: ${escHtml(next.prob.title)}</button>` : ''}
+      </div>
+      ${html}
+    </div>`;
 
-        <div class="mtn-trail" id="mtn-trail">
-          <div class="mtn-spine"></div>
-
-          <div class="mtn-summit ${summitState}">
-            ${summitSVG()}
-            <div class="mtn-summit-label">${done >= total ? 'Summit cleared' : 'Summit'}</div>
-          </div>
-
-          ${rowsHTML}
-
-          <div class="mtn-base">
-            <span class="mtn-base-dot"></span>
-            <span class="mtn-base-label">Trailhead — start here</span>
-          </div>
-        </div>
-      </div>`;
-
-    // Click handlers (addEventListener, not inline — per the codebase's XSS posture)
-    main.querySelectorAll('.mtn-node').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const fid = btn.getAttribute('data-fid');
-        const pid = btn.getAttribute('data-pid');
-        openFromMountain(fid, pid);
-      });
-    });
-
-    // Waypoints → open the blog post, then mark it read. Repaint is deferred
-    // to the next time the trail is shown; we do not want to re-render the
-    // view the student is navigating away from.
-    main.querySelectorAll('.mtn-way').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const postId = btn.getAttribute('data-postid');
-        openWaypoint(postId);
-      });
-    });
-
-    // Bring "you are here" into view (or the summit if everything's cleared).
-    requestAnimationFrame(() => {
-      const target = main.querySelector('.mtn-node[data-next="1"]') ||
-                     main.querySelector('.mtn-summit');
-      if (target && target.scrollIntoView) {
-        target.scrollIntoView({ block: 'center', behavior: 'auto' });
-        console.log(LOG, 'scrolled to', target.classList.contains('mtn-summit') ? 'summit' : 'next peak');
-      }
-    });
+    // addEventListener, not inline — per the codebase's XSS posture
+    main.querySelectorAll('.cf-folder').forEach(d => d.addEventListener('toggle', () =>
+      _openState.set(d.getAttribute('data-key'), d.open)));
+    main.querySelectorAll('[data-pid]').forEach(b => b.addEventListener('click', () =>
+      openProblem(b.getAttribute('data-fid'), b.getAttribute('data-pid'))));
+    main.querySelectorAll('[data-postid]').forEach(b => b.addEventListener('click', () =>
+      openWaypoint(b.getAttribute('data-postid'))));
+    main.querySelector('#cf-continue')?.addEventListener('click', () => openProblem(next.folder.id, next.prob.id));
+    if (focusProbId) main.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' });
   };
 
-  // ── Open a problem from a peak ──────────────────────────────────────
-  function openFromMountain(folderId, probId) {
-    console.log(LOG, 'open peak', { folderId, probId });
+  // ── Open a problem from a folder ────────────────────────────────────
+  function openProblem(folderId, probId) {
+    mtndbg('open problem', { folderId, probId });
     if (typeof window.loadFolderPractice !== 'function') {
-      console.warn(LOG, 'loadFolderPractice missing — cannot open peak');
+      console.warn(LOG, 'loadFolderPractice missing — cannot open problem');
       return;
     }
-    window._fromMountain = true;
-    window.loadFolderPractice(folderId, probId, null);
+    if (_folderById(folderId)) {
+      window.loadFolderPractice(folderId, probId, null);
+    } else {
+      // Placed on the route but filed in no folder: open it on its own.
+      const p = _probById(probId);
+      if (!p) { console.warn(LOG, 'problem not found:', probId); return; }
+      window.S.activeFolderId = null;
+      window.S.folderProblems = [window.genAuthoredVariant(p)];
+      window.S.folderIdx = 0;
+      window.renderFolderProblem();
+    }
+    window.scrollTo(0, 0);
+  }
+
+  // Replaces the classic progress header with Previous / Problem List / Next
+  // and numbered links. The problem card itself is untouched practice.js output.
+  function decorateProblemPage() {
+    const pane = document.querySelector('#practice-main .practice-pane');
+    if (!pane) return;
+    const probs = window.S.folderProblems || [];
+    const idx = window.S.folderIdx;
+    const folder = _folderById(window.S.activeFolderId);
+    const head = pane.querySelector('.topic-title')?.parentElement;
+    pane.querySelector('.prob-progress')?.remove();
+
+    const nav = document.createElement('div');
+    nav.id = 'cf-setnav';
+    nav.style.cssText = 'display:flex;flex-direction:column;gap:12px';
+    nav.innerHTML = `
+      <div>
+        ${folder ? `<div class="cf-crumb">${escHtml(folder.name)}</div>` : ''}
+        <h1 class="cf-title">Problem ${idx + 1}</h1>
+      </div>
+      <div class="cf-nav">
+        <button type="button" class="btn" data-go="-1" ${idx <= 0 ? 'disabled' : ''}>Previous</button>
+        <button type="button" class="btn" data-go="list">Problem List</button>
+        <button type="button" class="btn" data-go="1" ${idx >= probs.length - 1 ? 'disabled' : ''}>Next</button>
+      </div>
+      <div class="cf-nums" id="cf-nums"></div>`;
+    if (head) head.replaceWith(nav); else pane.prepend(nav);
+    nav.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
+      const go = b.getAttribute('data-go');
+      if (go === 'list') window.renderMountain(probs[idx]?.id);
+      else window.folderNav(Number(go));
+    }));
+    renderNums();
+  }
+
+  function renderNums() {
+    const host = document.getElementById('cf-nums');
+    if (!host) return;
+    const solved = solvedSet();
+    host.innerHTML = (window.S.folderProblems || []).map((p, i) => {
+      const ok = solved.has(p.id), here = i === window.S.folderIdx;
+      return `<button type="button" class="cf-num ${ok ? 'is-done' : ''} ${here ? 'is-current' : ''}" data-i="${i}"
+        ${here ? 'aria-current="page"' : ''} title="${escHtml(p.title)}"
+        aria-label="Problem ${i + 1}: ${escHtml(p.title)}${ok ? ' (solved)' : ''}">${i + 1}${ok ? ' ✓' : ''}</button>`;
+    }).join('');
+    host.querySelectorAll('.cf-num').forEach(b => b.addEventListener('click', () => {
+      window.S.folderIdx = Number(b.getAttribute('data-i'));
+      window.renderFolderProblem();
+    }));
   }
 
   // ── Open a blog post from a waypoint ────────────────────────────────
@@ -659,63 +564,17 @@
     setTimeout(() => window.openBlogPost(postId), 50);
   }
 
-  // ── Sidebar view toggle (Trail / List) ──────────────────────────────
-  function injectToggle() {
-    const sb = document.getElementById('practice-sidebar');
-    if (!sb) return;
-    if (sb.querySelector('.mtn-toggle')) return; // already present
-    const mode = getMode();
-    const wrap = document.createElement('div');
-    wrap.className = 'mtn-toggle';
-    wrap.innerHTML = `
-      <button type="button" class="mtn-tg-btn ${mode === 'mountain' ? 'active' : ''}" data-mode="mountain">
-        <i class="ti ti-mountain"></i>Trail
-      </button>
-      <button type="button" class="mtn-tg-btn ${mode === 'list' ? 'active' : ''}" data-mode="list">
-        <i class="ti ti-list"></i>List
-      </button>`;
-    wrap.querySelectorAll('.mtn-tg-btn').forEach(b => {
-      b.addEventListener('click', () => {
-        const m = b.getAttribute('data-mode');
-        setMode(m);
-        wrap.querySelectorAll('.mtn-tg-btn').forEach(x =>
-          x.classList.toggle('active', x === b));
-        applyMode();
-      });
-    });
-    sb.insertBefore(wrap, sb.firstChild);
-    console.log(LOG, 'toggle injected · mode =', mode);
-  }
-
-  function applyMode() {
-    const main = document.getElementById('practice-main');
-    if (!main) return;
-    if (getMode() === 'mountain') {
-      window._fromMountain = false;
-      window.renderMountain();
-    } else {
-      // List mode: hand control back to the classic flow. Empty until the
-      // student picks a problem in the sidebar (original behaviour).
-      main.innerHTML = `<div class="mtn-list-hint">
-        <i class="ti ti-arrow-left"></i> Pick a problem from a folder to begin.
-      </div>`;
-      console.log(LOG, 'list mode active');
-    }
-  }
-
   // Called from app.js showView('practice').
   window.enterPracticeView = function enterPracticeView() {
-    console.log(LOG, 'enterPracticeView · build', window.MTN.tag);
-    injectStyles();
-    injectToggle();
-    applyMode();                    // paint immediately from whatever we have
-    // Then fetch the authored structure (once per session) and repaint if it
-    // actually changed the picture. Painting first means a slow/failed read
-    // never leaves the student staring at a blank pane.
+    const css = getComputedStyle(document.documentElement).getPropertyValue('--webwork-css-build').trim();
+    console.log(LOG, 'enterPracticeView · build', MOUNTAIN_BUILD_TAG, '· css', css || 'MISSING — css/webwork.css did not load');
+    window.renderMountain();        // paint immediately from whatever we have
+    // Then fetch the authored structure (once per session) and repaint. Painting
+    // first means a slow/failed read never leaves the student on a blank pane.
     if (!_structLoaded) {
-      loadStructure().then(s => {
-        if (s && getMode() === 'mountain' && document.getElementById('mtn-trail')) {
-          console.log(LOG, 'repainting with authored structure');
+      loadStructure().then(st => {
+        if (st && document.getElementById('cf-index')) {
+          mtndbg('repainting with authored structure');
           window.renderMountain();
         }
       });
@@ -724,18 +583,14 @@
 
   // ── Wrap existing globals once they exist ───────────────────────────
   function installWrappers() {
-    // buildPracticeSidebar rebuilds the sidebar (innerHTML=''), wiping our
-    // toggle. Re-inject it after every rebuild, and repaint the trail if the
-    // practice view is currently showing in mountain mode.
+    // buildPracticeSidebar runs whenever folders change. The sidebar is hidden
+    // now, so use the call as the signal to repaint the folder list.
     if (typeof window.buildPracticeSidebar === 'function' && !window.buildPracticeSidebar._mtnWrapped) {
       const orig = window.buildPracticeSidebar;
       window.buildPracticeSidebar = function () {
         const r = orig.apply(this, arguments);
         try {
-          injectToggle();
-          const view = document.getElementById('view-practice');
-          const visible = view && !view.classList.contains('hidden');
-          if (visible && getMode() === 'mountain') window.renderMountain();
+          if (document.getElementById('cf-index')) window.renderMountain();
         } catch (e) { console.warn(LOG, 'sidebar wrap error', e); }
         return r;
       };
@@ -743,28 +598,13 @@
       console.log(LOG, 'wrapped buildPracticeSidebar');
     }
 
-    // renderFolderProblem paints a single problem. When we arrived from the
-    // trail, drop a "Back to the trail" button at the top of the pane.
+    // renderFolderProblem paints a single problem. Swap in our page header.
     if (typeof window.renderFolderProblem === 'function' && !window.renderFolderProblem._mtnWrapped) {
       const orig = window.renderFolderProblem;
       window.renderFolderProblem = function () {
         const r = orig.apply(this, arguments);
         try {
-          if (window._fromMountain) {
-            const pane = document.querySelector('#practice-main .practice-pane');
-            if (pane && !pane.querySelector('.mtn-back')) {
-              const back = document.createElement('button');
-              back.type = 'button';
-              back.className = 'btn btn-sm mtn-back';
-              back.innerHTML = '<i class="ti ti-arrow-back-up"></i> Back to the trail';
-              back.addEventListener('click', () => {
-                window._fromMountain = false;
-                console.log(LOG, 'back to trail');
-                window.renderMountain();
-              });
-              pane.insertBefore(back, pane.firstChild);
-            }
-          }
+          decorateProblemPage();
         } catch (e) { console.warn(LOG, 'folder-problem wrap error', e); }
         return r;
       };
@@ -813,6 +653,5 @@
     setTimeout(waitForPractice, 50);
   })();
 
-  injectStyles();
   console.log(LOG, 'module loaded');
 })();

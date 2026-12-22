@@ -25,12 +25,12 @@
   'use strict';
 
   const LOG = '[mtn-editor]';
-  const TAG = 'mtned-2026-07-28-b';
+  const TAG = 'mtned-2026-12-22-order';
 
   // Working copy. null until the editor is first opened.
   let _draft = null;
   // Index into _draft AFTER which new items get inserted. null = append at the
-  // summit (end of array). Visually "insert above the selected row".
+  // end of the course. Visually "insert below the selected row".
   let _cursor = null;
   let _paletteTab = 'posts';   // posts | problems | folders
   let _search = '';            // palette search, preserved across re-renders
@@ -91,7 +91,7 @@
 .mtned-cursor-line span{flex:1;height:1.5px;background:var(--accent);border-radius:2px;}
 .mtned-cursor-line em{font-family:var(--mono);font-size:9px;font-style:normal;letter-spacing:.12em;text-transform:uppercase;color:var(--accent2);white-space:nowrap;}
 
-.mtned-target{display:flex;align-items:center;gap:7px;padding:8px 10px;margin-bottom:10px;border-radius:var(--r2);background:rgba(212,138,74,.08);border:.5px solid var(--accent);font-size:11px;color:var(--text2);line-height:1.4;}
+.mtned-target{display:flex;align-items:center;gap:7px;padding:8px 10px;margin-bottom:10px;border-radius:var(--r2);background:rgba(91,155,213,.08);border:.5px solid var(--accent);font-size:11px;color:var(--text2);line-height:1.4;}
 .mtned-target i{color:var(--accent);font-size:13px;flex-shrink:0;}
 .mtned-target strong{color:var(--text);font-weight:600;}
 .mtned-target button{margin-left:auto;flex-shrink:0;}
@@ -138,7 +138,7 @@
     // Tab button — placed right after "Folders", since the trail is folder-adjacent.
     const btn = document.createElement('button');
     btn.className = 'editor-top-tab';
-    btn.textContent = 'Mountain';
+    btn.textContent = 'Course Order';
     btn.addEventListener('click', () => {
       if (typeof window.showEdTab !== 'function') {
         console.warn(LOG, 'showEdTab missing'); return;
@@ -153,7 +153,7 @@
     const panel = document.createElement('div');
     panel.className = 'editor-view';
     panel.id = 'etab-mountain';
-    panel.innerHTML = '<div class="mtned-empty">Loading trail…</div>';
+    panel.innerHTML = '<div class="mtned-empty">Loading course order…</div>';
     shell.appendChild(panel);
 
     console.log(LOG, 'tab + panel injected');
@@ -193,7 +193,7 @@
     ensureDraft();
     const at = (_cursor === null) ? _draft.length : _cursor + 1;
     _draft.splice(at, 0, node);
-    _cursor = at;                      // keep inserting upward from here
+    _cursor = at;                      // keep inserting downward from here
     _dirty = true;
     console.log(LOG, 'inserted', node.kind, node.refId || node.label, 'at index', at);
     renderMountainEditor();
@@ -221,7 +221,7 @@
         const p = (window.DB.problems || []).find(pr => pr.id === pid);
         return p && p.enabled !== false;
       }).length;
-      return { title: f.name, meta: `folder · ${live} peak${live !== 1 ? 's' : ''}`, icon: 'ti-folder' };
+      return { title: f.name, meta: `folder · ${live} problem${live !== 1 ? 's' : ''}`, icon: 'ti-folder' };
     }
     if (n.kind === 'problem') {
       const p = (window.DB?.problems || []).find(x => x.id === n.refId);
@@ -229,7 +229,7 @@
       return {
         title: p.title,
         meta: `problem · ${p.topic || 'no topic'}${p.enabled === false ? ' · DISABLED (hidden)' : ''}`,
-        icon: 'ti-mountain', broken: p.enabled === false,
+        icon: 'ti-file', broken: p.enabled === false,
       };
     }
     if (n.kind === 'post') {
@@ -237,7 +237,7 @@
       if (!po) return { title: n.refId, meta: 'POST — MISSING', icon: 'ti-alert-triangle', broken: true };
       return {
         title: po.title,
-        meta: `trail note · ${po.category || 'uncategorised'}${po.status === 'draft' ? ' · draft (admins only)' : ''}`,
+        meta: `reading · ${po.category || 'uncategorised'}${po.status === 'draft' ? ' · draft (admins only)' : ''}`,
         icon: 'ti-book-2',
       };
     }
@@ -272,19 +272,19 @@
 
           <div class="mtned-head">
             <div class="mtned-head-top">
-              <span class="mtned-h1">Mountain route</span>
-              <span class="mtned-mode ${mode === 'authored' ? 'is-authored' : ''}">${mode === 'authored' ? 'custom route' : 'auto (folder order)'}</span>
+              <span class="mtned-h1">Course order</span>
+              <span class="mtned-mode ${mode === 'authored' ? 'is-authored' : ''}">${mode === 'authored' ? 'custom order' : 'auto (folder order)'}</span>
               ${_dirty ? '<span class="mtned-dirty">● unsaved</span>' : ''}
-              <span class="mtned-counts" style="margin-left:auto">${nPeaks} peak${nPeaks !== 1 ? 's' : ''} · ${nPosts} note${nPosts !== 1 ? 's' : ''} · ${nMiles} milestone${nMiles !== 1 ? 's' : ''}</span>
+              <span class="mtned-counts" style="margin-left:auto">${nPeaks} problem${nPeaks !== 1 ? 's' : ''} · ${nPosts} note${nPosts !== 1 ? 's' : ''} · ${nMiles} milestone${nMiles !== 1 ? 's' : ''}</span>
             </div>
             <div class="mtned-acts">
               <button class="btn btn-sm btn-accent" id="mtned-save" ${_dirty ? '' : 'disabled style="opacity:.45"'}>
-                <i class="ti ti-device-floppy"></i> ${_dirty ? 'Save route' : 'Saved'}
+                <i class="ti ti-device-floppy"></i> ${_dirty ? 'Save order' : 'Saved'}
               </button>
               <button class="btn btn-sm" id="mtned-milestone"><i class="ti ti-map-pin"></i> Add milestone</button>
               <span class="mtned-spacer"></span>
               <button class="btn btn-sm" id="mtned-seed" title="Discard this arrangement and rebuild from folder order"><i class="ti ti-refresh"></i> Reseed</button>
-              <button class="btn btn-sm" id="mtned-revert" title="Delete the saved route and go back to automatic folder order"><i class="ti ti-arrow-back-up"></i> Revert to auto</button>
+              <button class="btn btn-sm" id="mtned-revert" title="Delete the saved order and go back to automatic folder order"><i class="ti ti-arrow-back-up"></i> Revert to auto</button>
             </div>
           </div>
 
@@ -292,15 +292,15 @@
             <div class="mtned-warn">
               <i class="ti ti-alert-triangle"></i>
               <div style="flex:1;min-width:0">
-                ${orphanProbs.length ? `<strong>${orphanProbs.length}</strong> enabled problem${orphanProbs.length !== 1 ? 's aren\'t' : " isn't"} on the route — student${orphanProbs.length !== 1 ? 's' : ''} can't reach ${orphanProbs.length !== 1 ? 'them' : 'it'} from the trail.` : ''}
+                ${orphanProbs.length ? `<strong>${orphanProbs.length}</strong> enabled problem${orphanProbs.length !== 1 ? 's aren\'t' : " isn't"} in the course order — student${orphanProbs.length !== 1 ? 's' : ''} can't reach ${orphanProbs.length !== 1 ? 'them' : 'it'} from Practice.` : ''}
                 ${orphanPosts.length ? `${orphanProbs.length ? '<br>' : ''}<strong>${orphanPosts.length}</strong> published post${orphanPosts.length !== 1 ? 's aren\'t' : " isn't"} placed. That's fine — they still show in the Blog view.` : ''}
               </div>
               ${orphanProbs.length ? '<button class="btn btn-sm" id="mtned-append-orphans" style="flex-shrink:0"><i class="ti ti-plus"></i> Add all</button>' : ''}
             </div>` : ''}
 
-          <div class="mtned-anchor is-summit" style="margin-top:14px"><span></span><i class="ti ti-flag-3"></i> Summit<span></span></div>
+          <div class="mtned-anchor" style="margin-top:14px"><span></span>Start of course<span></span></div>
           <div class="mtned-list" id="mtned-list"></div>
-          <div class="mtned-anchor"><span></span>Trailhead — students start here<span></span></div>
+          <div class="mtned-anchor"><span></span>End of course<span></span></div>
 
         </div>
 
@@ -327,25 +327,25 @@
 
     // ── Toolbar wiring
     panel.querySelector('#mtned-milestone').addEventListener('click', () => {
-      const label = prompt('Milestone label (e.g. "Base Camp: DC Analysis")');
+      const label = prompt('Milestone heading (e.g. "Exam 1: DC Analysis")');
       if (!label || !label.trim()) return;
       insertNode({ id: uid(), kind: 'milestone', refId: null, fid: null, label: label.trim().slice(0, 80) });
     });
 
     panel.querySelector('#mtned-seed').addEventListener('click', () => {
-      if (!confirm('Replace the current route with the automatic folder order? Unsaved arrangement will be lost.')) return;
+      if (!confirm('Replace the current order with the automatic folder order? Unsaved arrangement will be lost.')) return;
       _draft = seedFromFolders(); _cursor = null; _dirty = true;
       renderMountainEditor();
     });
 
     panel.querySelector('#mtned-revert').addEventListener('click', async () => {
-      if (!confirm('Delete the authored route and go back to automatic folder order? Blog posts and milestones on the trail will be removed.')) return;
+      if (!confirm('Delete the custom order and go back to automatic folder order? Blog posts and milestones placed in it will be removed.')) return;
       const ok = await window.MTN.clearStructure();
-      if (!ok) { alert('Could not clear the route — check the console.'); return; }
+      if (!ok) { alert('Could not clear the order — check the console.'); return; }
       _draft = null; _cursor = null; _dirty = false;
       if (typeof window.logAdminAction === 'function') window.logAdminAction('clear_mountain_route', {});
       renderMountainEditor();
-      alert('Route cleared. The trail is back to automatic folder order.');
+      alert('Order cleared. Practice is back to automatic folder order.');
     });
 
     panel.querySelector('#mtned-save').addEventListener('click', async () => {
@@ -370,7 +370,7 @@
     if (appendBtn) appendBtn.addEventListener('click', () => {
       orphanProbs.forEach(p => _draft.push({ id: uid(), kind: 'problem', refId: p.id, fid: null, label: '' }));
       _dirty = true;
-      console.log(LOG, 'appended', orphanProbs.length, 'orphan problems at the summit');
+      console.log(LOG, 'appended', orphanProbs.length, 'orphan problems at the end');
       renderMountainEditor();
     });
 
@@ -393,16 +393,16 @@
     if (!host) return;
     const esc = window.escHtml || (s => String(s));
     if (_cursor === null || !_draft[_cursor]) {
-      host.innerHTML = `<i class="ti ti-flag-3"></i><div>Adding at the <strong>summit</strong> (end of the route).</div>`;
+      host.innerHTML = `<i class="ti ti-arrow-bar-to-down"></i><div>Adding at the <strong>end</strong> of the course.</div>`;
       return;
     }
     const d = describe(_draft[_cursor]);
-    host.innerHTML = `<i class="ti ti-arrow-bar-up"></i>
-      <div>Adding just above <strong>${esc(d.title)}</strong>.</div>
-      <button class="btn btn-sm" id="mtned-clear-cursor" title="Add at the summit instead"><i class="ti ti-x"></i></button>`;
+    host.innerHTML = `<i class="ti ti-arrow-bar-down"></i>
+      <div>Adding just below <strong>${esc(d.title)}</strong>.</div>
+      <button class="btn btn-sm" id="mtned-clear-cursor" title="Add at the end instead"><i class="ti ti-x"></i></button>`;
     host.querySelector('#mtned-clear-cursor')?.addEventListener('click', () => {
       _cursor = null;
-      console.log(LOG, 'insert point → summit (append)');
+      console.log(LOG, 'insert point → end (append)');
       renderList(); renderTarget();
     });
   }
@@ -416,14 +416,14 @@
 
     if (!_draft.length) {
       host.innerHTML = `<div class="mtned-empty">
-        The route is empty.<br>Add folders, problems or posts from the panel on the right,
+        The course order is empty.<br>Add folders, problems or posts from the panel on the right,
         or hit <strong>Reseed</strong> to start from the current folder order.
       </div>`;
       return;
     }
 
-    // Displayed top→bottom = summit→trailhead, so walk the array backwards.
-    for (let i = _draft.length - 1; i >= 0; i--) {
+    // Displayed top→bottom = first→last, same as students see it.
+    for (let i = 0; i < _draft.length; i++) {
       const n = _draft[i];
       const d = describe(n);
 
@@ -438,16 +438,16 @@
           <span class="mtned-row-meta">${esc(d.meta)}</span>
         </span>
         <span class="mtned-row-acts">
-          <button class="pm-icon-btn" data-act="up"   title="Move toward summit"><i class="ti ti-chevron-up"></i></button>
-          <button class="pm-icon-btn" data-act="down" title="Move toward trailhead"><i class="ti ti-chevron-down"></i></button>
-          <button class="pm-icon-btn del" data-act="del" title="Remove from route"><i class="ti ti-x"></i></button>
+          <button class="pm-icon-btn" data-act="up"   title="Move earlier"><i class="ti ti-chevron-up"></i></button>
+          <button class="pm-icon-btn" data-act="down" title="Move later"><i class="ti ti-chevron-down"></i></button>
+          <button class="pm-icon-btn del" data-act="del" title="Remove from course order"><i class="ti ti-x"></i></button>
         </span>`;
 
       // Click row body = set insert point (toggles off if already selected)
       row.addEventListener('click', e => {
         if (e.target.closest('.mtned-row-acts')) return;
         _cursor = (_cursor === i) ? null : i;
-        console.log(LOG, 'insert point →', _cursor === null ? 'summit (append)' : `above "${d.title}"`);
+        console.log(LOG, 'insert point →', _cursor === null ? 'end (append)' : `below "${d.title}"`);
         renderList(); renderTarget();
       });
 
@@ -460,7 +460,7 @@
             if (_cursor !== null && _cursor >= i) _cursor = Math.max(0, _cursor - 1);
             console.log(LOG, 'removed', n.kind, d.title);
           } else {
-            const j = act === 'up' ? i + 1 : i - 1;
+            const j = act === 'up' ? i - 1 : i + 1;
             if (j < 0 || j >= _draft.length) return;
             [_draft[i], _draft[j]] = [_draft[j], _draft[i]];
             _cursor = j;
@@ -510,13 +510,13 @@
         }
       }
 
-      // Insert-point marker sits ABOVE the selected row, matching where the
-      // next item will actually appear on the climb.
+      // Insert-point marker sits BELOW the selected row, matching where the
+      // next item will actually appear.
       if (_cursor === i) {
         const line = document.createElement('div');
         line.className = 'mtned-cursor-line';
         line.innerHTML = '<span></span><em>new items land here</em><span></span>';
-        host.insertBefore(line, row);
+        host.appendChild(line);
       }
     }
   }
@@ -566,9 +566,9 @@
       row.innerHTML = `
         <span class="mtned-pal-body">
           <div class="mtned-pal-title">${esc(it.title)}</div>
-          <div class="mtned-pal-meta">${esc(it.meta)}${isPlaced ? ' · on route' : ''}</div>
+          <div class="mtned-pal-meta">${esc(it.meta)}${isPlaced ? ' · placed' : ''}</div>
         </span>
-        <button class="btn btn-sm mtned-add" title="Add to route"><i class="ti ti-plus"></i></button>`;
+        <button class="btn btn-sm mtned-add" title="Add to course order"><i class="ti ti-plus"></i></button>`;
       row.querySelector('button').addEventListener('click', () => {
         insertNode({ id: uid(), kind: it.kind, refId: it.id, fid: null, label: '' });
       });
@@ -604,12 +604,10 @@
       }
       k += 1;
       return `<div class="mtned-prev-row"><span class="mtned-prev-num">${k}</span>
-        <i class="ti ti-mountain"></i><span class="t">${esc(n.prob.title)}</span></div>`;
-    }).reverse().join('');
+        <i class="ti ti-file"></i><span class="t">${esc(n.prob.title)}</span></div>`;
+    }).join('');
 
-    host.innerHTML = `<div class="mtned-prev-camp" style="color:var(--gold,var(--warn))"><i class="ti ti-flag-3"></i><span class="t">Summit</span></div>
-      ${rows}
-      <div class="mtned-prev-camp" style="color:var(--text4)"><i class="ti ti-circle"></i><span class="t">Trailhead</span></div>`;
+    host.innerHTML = rows;
   }
 
   // ── Console diagnostics ─────────────────────────────────────────────
@@ -621,7 +619,7 @@
       console.group(LOG + ' diag · ' + TAG);
       console.log('mode:', window.MTN?.mode, '· saved nodes:', window.MTN?.structure?.length ?? 0);
       console.log('draft nodes:', _draft ? _draft.length : '(not initialised)', '· dirty:', _dirty);
-      console.log('insert point:', _cursor === null ? 'summit (append)' : `index ${_cursor}`);
+      console.log('insert point:', _cursor === null ? 'end (append)' : `index ${_cursor}`);
       if (_draft) {
         console.table(_draft.map((n, i) => {
           const d = describe(n);
