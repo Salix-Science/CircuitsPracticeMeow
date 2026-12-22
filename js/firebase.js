@@ -1280,6 +1280,28 @@ window.deleteUser = async function(uid, username) {
 };
 
 // ── Admin: create account ─────────────────────
+// Creating a user signs the browser in AS that user, so the admin has to be
+// signed back in afterwards. Check the password BEFORE creating anything: a typo
+// used to leave a stray account behind and sign the admin out.
+const ACCOUNTS_BUILD_TAG = 'acct-2026-12-22-a';
+if (window.ACCT_DEBUG === undefined) window.ACCT_DEBUG = true;
+function acctdbg(...a) { if (window.ACCT_DEBUG) console.log('[accounts]', ...a); }
+console.log('[BUILD] firebase.js account tools — build tag:', ACCOUNTS_BUILD_TAG);
+
+// Returns '' if the password is right, otherwise a message to show the admin.
+async function _checkAdminPass(email, pass) {
+  try {
+    await signInWithEmailAndPassword(auth, email, pass);
+    acctdbg('admin password confirmed');
+    return '';
+  } catch (e) {
+    console.warn('[accounts] admin password check failed:', e.code);
+    if (e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential')
+      return 'Your admin password is incorrect. No account was created.';
+    return `Could not confirm your admin password (${e.code || e.message}). No account was created.`;
+  }
+}
+
 window.adminCreateUser = async function() {
   const username  = document.getElementById('mu-user').value.trim();
   const email     = document.getElementById('mu-email')?.value.trim() || '';
@@ -1296,7 +1318,7 @@ window.adminCreateUser = async function() {
   if (pass.length < 6) { showErr('Password must be at least 6 characters.'); return; }
 
   const adminEmail = auth.currentUser?.email;
-  const adminPass  = document.getElementById('mu-adminpass')?.value || '';
+  const adminPass  = document.getElementById('mu-admin-pass')?.value || '';
   if (!adminPass) { showErr('Re-enter your admin password to confirm account creation.'); return; }
 
   // Check username uniqueness
@@ -1307,33 +1329,43 @@ window.adminCreateUser = async function() {
   } catch(e) { console.warn('username uniqueness check skipped:', e); }
 
   window._suppressAuthObserver = true;
+  const passErr = await _checkAdminPass(adminEmail, adminPass);
+  if (passErr) { window._suppressAuthObserver = false; showErr(passErr); return; }
+
+  let createdUid = null;
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, pass);
-    await setDoc(doc(db, 'users', cred.user.uid), {
-      username, isAdmin, scores:{}, probScores:{}, streak:0, assignSubmissions:{},
+    createdUid = cred.user.uid;
+    await setDoc(doc(db, 'users', createdUid), {
+      username, isAdmin: false, scores:{}, probScores:{}, streak:0, assignSubmissions:{},
       notifPrefs: { email, posts:true, announcements:true, assignments:true },
     });
-    const createdUid = cred.user.uid;
     await signInWithEmailAndPassword(auth, adminEmail, adminPass);
-    window._suppressAuthObserver = false;
+    // Granted by the admin, not by the new account writing its own role.
+    if (isAdmin) await setDoc(doc(db, 'users', createdUid), { isAdmin: true }, { merge: true });
+    acctdbg('created', username, createdUid, '· admin:', isAdmin);
     logAdminAction('create_account', { uid: createdUid, username, isAdmin, hasEmail: true }).catch(() => {});
     ok.textContent = `"${username}" created. Email: ${email} — Password: ${pass}`;
     ok.classList.remove('hidden');
-    ['mu-email','mu-user','mu-pass'].forEach(id => document.getElementById(id).value = '');
+    ['mu-email','mu-user','mu-pass','mu-admin-pass'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('mu-admin').checked = false;
     renderUserMgmt();
   } catch(e) {
-    window._suppressAuthObserver = false;
-    if (e.code === 'auth/email-already-in-use') {
-      showErr('An account with that email already exists.');
-    } else if (e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential') {
-      showErr('Account created but could not re-sign you in — admin password was wrong. Please sign in again.');
-      await signOut(auth);
-    } else {
-      console.error('adminCreateUser failed:', e.code, e.message);
-      showErr(e.message);
-      await signOut(auth);
+    console.error('adminCreateUser failed:', e.code, e.message);
+    showErr(e.code === 'auth/email-already-in-use'
+      ? 'An account with that email already exists.'
+      : createdUid ? `The login for ${email} was created, but setup did not finish: ${e.message}` : e.message);
+    // Never leave the browser signed in as the new student.
+    if (createdUid && auth.currentUser?.uid === createdUid) {
+      try { await signInWithEmailAndPassword(auth, adminEmail, adminPass); }
+      catch (e2) {
+        console.error('[accounts] could not sign admin back in:', e2.code);
+        window._suppressAuthObserver = false;
+        await signOut(auth);
+      }
     }
+  } finally {
+    window._suppressAuthObserver = false;
   }
 };
 
@@ -1365,8 +1397,43 @@ function _batchGenPassword() {
   return Array.from({length:10}, () => chars[Math.floor(Math.random()*chars.length)]).join('');
 }
 
+function _parseBatchCSV() {
+  return (document.getElementById('batch-csv')?.value || '').split('\n')
+    .map(r => r.trim())
+    .filter(Boolean)
+    .map(r => {
+      const [name, email] = r.split(',').map(s => s.trim());
+      return { name, email, valid: !!name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email || '') };
+    });
+}
+
+// Preview button in index.html. Lists what will happen, then offers Create.
+window.batchPreviewCSV = function() {
+  if (!window.S.isAdmin) { console.warn('[security] batchPreviewCSV blocked'); return; }
+  const wrap = document.getElementById('batch-preview');
+  const rows = _parseBatchCSV();
+  const good = rows.filter(r => r.valid).length;
+  acctdbg('batch preview ·', rows.length, 'rows ·', good, 'valid');
+  if (!rows.length) { wrap.innerHTML = '<div style="margin-top:10px;font-size:12px;color:var(--red)">Paste at least one line: Name,Email</div>'; return; }
+  wrap.innerHTML = `
+    <div style="margin-top:10px;max-height:220px;overflow:auto;border:1px solid var(--border)">
+      <table class="dash-table"><thead><tr><th>Name</th><th>Email</th><th></th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${escHtml(r.name)}</td><td>${escHtml(r.email)}</td>
+        <td style="color:${r.valid ? 'var(--green)' : 'var(--red)'}">${r.valid ? 'Ready' : 'Skipped: needs a name and valid email'}</td></tr>`).join('')}
+      </tbody></table>
+    </div>
+    <button class="btn btn-sm btn-accent" id="batch-go" style="margin-top:10px" ${good ? '' : 'disabled'}>Create ${good} account${good === 1 ? '' : 's'}</button>`;
+  document.getElementById('batch-go').addEventListener('click', async ev => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try { await window.batchCreateUsers(); }
+    catch (e) { console.error('[accounts] batch aborted:', e); alert('Batch creation stopped: ' + e.message); }
+    finally { window._suppressAuthObserver = false; btn.disabled = false; }
+  });
+};
+
 window.batchCreateUsers = async function() {
-  const raw = document.getElementById('batch-csv')?.value || '';
+  if (!window.S.isAdmin) { console.warn('[security] batchCreateUsers blocked'); return; }
   const log = document.getElementById('batch-log');
   if (!log) return;
   const addLog = (msg, color='var(--text)') => {
@@ -1377,20 +1444,14 @@ window.batchCreateUsers = async function() {
     log.scrollTop = log.scrollHeight;
   };
   log.innerHTML = '';
+  log.style.display = 'block';
 
-  const rows = raw.split('\n')
-    .map(r => r.trim())
-    .filter(Boolean)
-    .map(r => {
-      const [name, email] = r.split(',').map(s => s.trim());
-      return { name, email };
-    })
-    .filter(r => r.name && r.email && r.email.includes('@'));
+  const rows = _parseBatchCSV().filter(r => r.valid);
 
   if (!rows.length) { addLog('No valid rows found. Format: Full Name, email@example.com', 'var(--red)'); return; }
 
   const adminEmail = auth.currentUser?.email;
-  const adminPass  = document.getElementById('batch-adminpass')?.value || '';
+  const adminPass  = document.getElementById('batch-admin-pass')?.value || '';
   if (!adminPass) { addLog('Enter your admin password first.', 'var(--red)'); return; }
 
   addLog(`Starting batch creation of ${rows.length} account(s)…`, 'var(--text3)');
@@ -1400,6 +1461,9 @@ window.batchCreateUsers = async function() {
   const existingEmails = new Set(existingSnap.docs.map(d => d.data().notifPrefs?.email).filter(Boolean));
 
   window._suppressAuthObserver = true;
+  const passErr = await _checkAdminPass(adminEmail, adminPass);
+  if (passErr) { window._suppressAuthObserver = false; addLog(passErr, 'var(--red)'); return; }
+
   for (let i = 0; i < rows.length; i++) {
     const { name, email } = rows[i];
     addLog(`[${i + 1}/${rows.length}] ${name} (${email})…`);
@@ -1411,6 +1475,7 @@ window.batchCreateUsers = async function() {
     }
 
     const pass = _batchGenPassword();
+    let newUid = null;
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, pass);
       await setDoc(doc(db, 'users', cred.user.uid), {
@@ -1419,7 +1484,7 @@ window.batchCreateUsers = async function() {
         scores: {}, probScores: {}, streak: 0, assignSubmissions: {},
         notifPrefs: { email, posts: true, announcements: true, assignments: true },
       });
-      logAdminAction('batch_create_account', { uid: cred.user.uid, username: name, email });
+      newUid = cred.user.uid;
       created.push({ name, email, pass });
       existingEmails.add(email);
       addLog(`  → Created.`, 'var(--green)');
@@ -1433,6 +1498,8 @@ window.batchCreateUsers = async function() {
 
     try {
       await signInWithEmailAndPassword(auth, adminEmail, adminPass);
+      // Logged after signing back in: the audit log only accepts admin writes.
+      if (newUid) logAdminAction('batch_create_account', { uid: newUid, username: name, email }).catch(() => {});
     } catch(e) {
       addLog(`FATAL: Could not re-authenticate as admin — stopping. (${e.message})`, 'var(--red)');
       break;
@@ -1451,4 +1518,6 @@ window.batchCreateUsers = async function() {
     a.download = 'new_accounts.csv';
     a.click();
   }
+  document.getElementById('batch-admin-pass').value = '';
+  renderUserMgmt();
 };
