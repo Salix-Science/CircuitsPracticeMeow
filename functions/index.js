@@ -404,3 +404,6 @@ exports.deleteUserAccount = onCall({ enforceAppCheck: false, cors: true }, async
   console.log('[deleteUserAccount] complete — uid:', targetUid, 'username:', targetUsername);
   return { success: true, targetUid, targetUsername };
 });
+
+// Registration lives in its own file so it deploys without touching the rest.
+exports.registerUser = require('./register').registerUser;

@@ -1,0 +1,159 @@
+rules_version = '2';
+
+// Source of truth for Firestore access. Change it here, then publish it with
+//   firebase deploy --only firestore:rules
+// or by pasting this file into Firebase console → Firestore → Rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    }
+
+    // EMAIL VERIFICATION DISABLED — 2026-09-01
+    // UConn's Microsoft Defender ATP tenant policy intercepts verification mail,
+    // so @uconn.edu registrants could never complete the flow. verified() is
+    // reduced to a bare auth check; every call site below is left intact so this
+    // is a one-function rollback.
+    //
+    // TO RE-ENABLE: delete the return below and uncomment the original body.
+    // Must be re-enabled together with VERIFY_REQUIRED = true in firebase.js —
+    // flipping only one side locks self-registered users out of all content.
+    function verified() {
+      return request.auth != null;
+
+      // return request.auth != null
+      //   && (request.auth.token.email_verified == true
+      //       || get(/databases/$(database)/documents/users/$(request.auth.uid))
+      //            .data.selfRegistered != true);
+    }
+
+    // ── Users ─────────────────────────────────────────────────────────────
+    // Each doc holds one person's email, scores and grades.
+    match /users/{uid} {
+      // Your own record only. Stays on bare auth, not verified(), because
+      // loadUserProfile() must work for a user sitting on #screen-verify.
+      allow get:  if request.auth != null && request.auth.uid == uid;
+      allow read: if isAdmin();
+
+      // No self-create: the registerUser Cloud Function creates these profiles.
+      // Admin-created accounts go through the admin rule below.
+
+      // Students may only change these fields. Everything else is refused,
+      // including fields added later. assignSubmissions and assignAttempts are
+      // written by the submitAssignment Cloud Function, which bypasses rules.
+      // Adding a field the browser saves? Add it here AND in saveUserOnly().
+      allow update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['scores', 'streak', 'attemptLog', 'notifPrefs', 'probRatings']);
+
+      // For the account-deletion flow. registerUser refuses to make a second
+      // profile for the same login, so this can't be used to reset attempts.
+      allow delete: if request.auth != null && request.auth.uid == uid;
+
+      // Admins manage other users.
+      allow write: if request.auth != null
+        && request.auth.uid != uid
+        && isAdmin();
+    }
+
+    // ── Content ───────────────────────────────────────────────────────────
+    // "Guests" are not signed in. Their queries in js/guest.js must keep the
+    // matching where() filters, or Firestore rejects the whole query.
+    match /problems/{id} {
+      allow read:  if verified();
+      allow read:  if resource.data.enabled == true;          // guests
+      allow write: if isAdmin();
+    }
+
+    match /assignments/{id} {
+      allow read:  if verified();
+      allow write: if isAdmin();
+    }
+
+    match /folders/{id} {
+      allow read:  if true;                                   // includes guests
+      allow write: if isAdmin();
+    }
+
+    match /topics/{id} {
+      allow read:  if verified();
+      allow write: if isAdmin();
+    }
+
+    match /events/{id} {
+      allow read:  if verified();
+      allow write: if isAdmin();
+    }
+
+    match /config/{id} {
+      allow read:  if verified();
+      allow read:  if id in ['mountain', 'blogCategories'];   // guests
+      allow write: if isAdmin();
+    }
+
+    match /ratings/{id} {
+      allow read:  if verified();
+      allow write: if verified();
+    }
+
+    match /sections/{id} {
+      allow read:  if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // ── Posts ─────────────────────────────────────────────────────────────
+    // Guests can only query published posts. For signed-in non-admins, drafts
+    // are still hidden by blog.js, not here.
+    match /posts/{postId} {
+      allow read:  if verified();
+      allow read:  if resource.data.status == 'published';    // guests
+      allow write: if isAdmin();
+    }
+
+    match /posts/{postId}/comments/{commentId} {
+      allow read:   if verified();
+      allow delete: if verified()
+                       && (isAdmin() || request.auth.uid == resource.data.uid);
+      // Students may flag a comment (reported fields only).
+      allow update: if verified()
+                       && request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['reported', 'reportedBy', 'reportedAt'])
+                       && request.resource.data.reported == true;
+      // Admins dismiss reports.
+      allow update: if isAdmin();
+      // New comments go through the postComment Cloud Function (Admin SDK).
+    }
+
+    // collectionGroup rule for the admin collectionGroup('comments') query.
+    match /{path=**}/comments/{commentId} {
+      allow read: if isAdmin();
+    }
+
+    // ── Mail (Trigger Email extension) ────────────────────────────────────
+    // Was: create allowed for any authenticated user — that made the Zoho seat
+    // an open relay for arbitrary from-domain mail to arbitrary recipients.
+    // _addMailDoc is only reached from admin broadcast paths; anything that
+    // needs to send on a student's behalf must move to a Cloud Function
+    // (Admin SDK writes bypass rules entirely).
+    match /mail/{id} {
+      allow create: if isAdmin();
+      allow read:   if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // ── Admin action log ──────────────────────────────────────────────────
+    match /adminLog/{id} {
+      allow read:  if isAdmin();
+      allow write: if isAdmin();
+      // Narrow exception: authenticated users may log two self-service actions
+      // about themselves only. Not verified() — self_register is logged before
+      // verification can possibly have happened.
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.action in ['self_register', 'self_delete_account'];
+    }
+  }
+}

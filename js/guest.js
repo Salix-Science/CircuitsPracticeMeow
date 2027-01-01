@@ -6,21 +6,12 @@
    - Guest progress is never written anywhere. It clears on refresh.
    - Signing in or registering calls endGuest(), which adds the guest's solves
      to that account, so "sign in to save" keeps what was already done.
-   - If the public reads are denied (rules below not published yet), visitors
+   - If the public reads are denied (rules not published), visitors
      get the sign-in screen, exactly as before guest access existed.
 
-   FIRESTORE RULES REQUIRED — paste inside
-   match /databases/{database}/documents { ... }. Rules are OR'd together, so
-   this only adds access; existing blocks stay as they are.
-
-     // Guest access: public, read-only
-     match /problems/{id} { allow read: if resource.data.enabled == true; }
-     match /posts/{id}    { allow read: if resource.data.status == 'published'; }
-     match /folders/{id}  { allow read: if true; }
-     match /config/{id}   { allow read: if id in ['mountain', 'blogCategories']; }
-
-   The queries in loadGuestData() must keep the matching where() filters:
-   Firestore rejects a whole query that COULD return a forbidden doc.
+   FIRESTORE RULES: the lines marked "guests" in firestore.rules. The queries in
+   loadGuestData() must keep the matching where() filters: Firestore rejects a
+   whole query that COULD return a forbidden doc.
    Disabled problems, drafts, assignments, the calendar, the announcement
    banner and comments stay signed-in only.
 
@@ -30,7 +21,7 @@
 (function () {
   'use strict';
 
-  const GUEST_BUILD_TAG = 'guest-2027-01-01-a';
+  const GUEST_BUILD_TAG = 'guest-2027-01-01-b';
   if (window.GUEST_DEBUG === undefined) window.GUEST_DEBUG = true;
   function guestdbg(...a) { if (window.GUEST_DEBUG) console.log('[guest]', ...a); }
   console.log('[BUILD] guest.js loaded — build tag:', GUEST_BUILD_TAG);
@@ -79,7 +70,7 @@
     } catch (e) {
       lastLoad = e.code || e.message;
       console.warn('[guest] public read failed:', lastLoad, '— showing the sign-in screen.',
-        'If this says permission-denied, publish the rules at the top of js/guest.js.');
+        'If this says permission-denied, publish firestore.rules.');
       if (!window.S.uid) { buildUI(); showAuth(); }
       return false;
     }
