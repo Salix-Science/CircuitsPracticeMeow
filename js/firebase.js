@@ -1,4 +1,4 @@
-console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-records');
+console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-grades');
 
 /* firebase.js — Firebase initialisation + DB layer
    All other JS files call saveDB() / loadDB() / window.S / window.DB
@@ -66,7 +66,7 @@ const firebaseConfig = {
 // The #screen-verify UI and its handlers (resendVerificationEmail,
 // checkVerificationAndContinue, verifySignOutAndReturn) are left in place and
 // still work — they're simply never reached while this is false.
-const VERIFY_BUILD_TAG  = 'fb-2027-01-01-records';
+const VERIFY_BUILD_TAG  = 'fb-2027-01-01-grades';
 const VERIFY_REQUIRED   = false;
 
 // Debug helper — set window.VERIFY_DEBUG = false in console to silence.
@@ -219,6 +219,24 @@ window.sanitizeUser = function(data) {
     }
   }
 
+  // manualGrades — { colId: { score, comment, posted } }
+  // Written by admins only, through saveManualGradeForUser. Students read their
+  // own to see lab and attendance grades. Without this block the grades are
+  // dropped on load and the gradebook looks empty.
+  safe.manualGrades = {};
+  if (data.manualGrades && typeof data.manualGrades === 'object') {
+    for (const [k, v] of Object.entries(data.manualGrades)) {
+      if (typeof k !== 'string' || k.length > 100) continue;
+      if (!v || typeof v !== 'object') continue;
+      const score = parseFloat(v.score);
+      safe.manualGrades[k] = {
+        score:   Number.isFinite(score) ? score : null,
+        comment: typeof v.comment === 'string' ? v.comment.replace(/<[^>]*>/g, '').slice(0, 500) : '',
+        posted:  v.posted === true,
+      };
+    }
+  }
+
   return safe;
 };
 
@@ -354,7 +372,7 @@ async function loadSharedData() {
               '| posts:', window.DB.posts.length,
               '| sections:', window.DB.sections.length);
 
-  await loadCategories();
+  await Promise.all([loadCategories(), loadManualGradeCols()]);
 
   // Merge rating aggregates onto problem objects
   const ratingsMap = {};
@@ -388,6 +406,67 @@ async function loadCategories() {
   }
 }
 window._loadCategories = loadCategories;
+
+// ── Manual grade columns (labs, attendance, exams…) ──
+// Definitions live in config/manualGradeCols as { cols:[{id,name,maxScore,type,posted}] }.
+// Each student's scores live on their own user doc, under manualGrades.
+if (window.GRADES_DEBUG === undefined) window.GRADES_DEBUG = true;
+function gradesdbg(...a) { if (window.GRADES_DEBUG) console.log('[grades]', ...a); }
+let _gradeColsLoaded = false;
+
+async function loadManualGradeCols() {
+  window.DB.manualGradeCols = [];
+  _gradeColsLoaded = false;
+  try {
+    const snap = await getDoc(doc(db, 'config', 'manualGradeCols'));
+    if (snap.exists() && Array.isArray(snap.data().cols)) {
+      window.DB.manualGradeCols = snap.data().cols
+        .filter(c => c && typeof c.id === 'string' && typeof c.name === 'string')
+        .map(c => ({
+          id:       c.id.replace(/<[^>]*>/g, '').slice(0, 100),
+          name:     c.name.replace(/<[^>]*>/g, '').slice(0, 80),
+          maxScore: (typeof c.maxScore === 'number' && c.maxScore > 0) ? c.maxScore : 100,
+          type:     typeof c.type === 'string' ? c.type.replace(/<[^>]*>/g, '').slice(0, 40) : 'Other',
+          posted:   c.posted === true,
+        }));
+    }
+    _gradeColsLoaded = true;
+    gradesdbg('columns loaded:', window.DB.manualGradeCols.length);
+  } catch(e) {
+    console.warn('[grades] column read failed — showing none:', e.code || e.message);
+  }
+}
+
+// Replaces the whole column list, so it refuses to run if the list never
+// loaded: saving then would wipe every existing column.
+window.saveManualGradeCols = async function() {
+  if (!window.S.isAdmin) { console.warn('[security] saveManualGradeCols blocked'); return; }
+  if (!_gradeColsLoaded) throw new Error("Your existing columns didn't load. Refresh the page before saving.");
+  const cols = (window.DB.manualGradeCols || []).map(c => ({
+    id:       String(c.id || '').slice(0, 100),
+    name:     String(c.name || '').slice(0, 80),
+    maxScore: parseFloat(c.maxScore) > 0 ? parseFloat(c.maxScore) : 100,
+    type:     String(c.type || 'Other').slice(0, 40),
+    posted:   c.posted === true,
+  }));
+  await setDoc(doc(db, 'config', 'manualGradeCols'), { cols }, { merge: false });
+  gradesdbg('columns saved:', cols.length);
+};
+
+// Writes one student's grade in one column, leaving their other columns alone.
+// entry = { score: number|null, comment: string, posted: bool }
+window.saveManualGradeForUser = async function(targetUid, colId, entry) {
+  if (!window.S.isAdmin) { console.warn('[security] saveManualGradeForUser blocked'); return; }
+  const score = parseFloat(entry.score);
+  await updateDoc(doc(db, 'users', targetUid), {
+    [`manualGrades.${colId}`]: {
+      score:   Number.isFinite(score) ? score : null,
+      comment: typeof entry.comment === 'string' ? entry.comment.slice(0, 500) : '',
+      posted:  entry.posted === true,
+    },
+  });
+  gradesdbg('grade saved — uid:', targetUid, '| column:', colId, '| posted:', entry.posted === true);
+};
 
 // ── Load this user's profile ──────────────────
 async function loadUserProfile(uid) {
