@@ -18,6 +18,7 @@ function _requireAdmin(context) {
 }
 
 window.showView = function(v) {
+  if (window.guestGate?.(v)) return;   // signed-in only: guest.js shows the sign-in screen
   if ((v==='editor' || v==='admin') && !_requireAdmin(`showView(${v})`)) return;
   // Close the calendar modal if open — it's position:fixed and blocks all clicks if left open
   const calModal = document.getElementById('cal-modal');

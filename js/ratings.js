@@ -122,7 +122,7 @@ async function getProblemAggregate(probId) {
 // ── Inject rating widget into a problem card ───
 // Called after buildProbCardEl; pass the card element and problem data.
 function injectRatingWidget(cardEl, prob) {
-  if (!cardEl) return;
+  if (!cardEl || window.S.guest) return;   // ratings need an account
   const u        = window.DB.users[window.S.user];
   const myRating = u?.probRatings?.[prob.id] || 0;
   const avgRating = prob.ratingAvg || 0;

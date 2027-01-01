@@ -2,7 +2,7 @@
    blog.js — Blog reader and rich text editor
    ═══════════════════════════════════════════ */
 
-const BLOG_BUILD_TAG = 'blog-2026-08-22-links';
+const BLOG_BUILD_TAG = 'blog-2027-01-01-guest';
 // Flip window.BLOG_DEBUG = true in the console to trace RTE link insertion.
 function blogdbg(...a) {
   if (window.BLOG_DEBUG) console.log('%c[blog]', 'color:#c87941;font-weight:700', ...a);
@@ -178,6 +178,12 @@ async function loadPostComments(postId) {
   const container = document.getElementById('post-comments');
   if (!container) return;
   container.style.display = 'block';
+  if (window.S.guest) {   // comments carry student names, so they need an account
+    blogdbg('comments hidden for guest');
+    container.innerHTML = `<div class="comment-section-label"><i class="ti ti-message-circle"></i> Comments</div>
+      <button type="button" class="btn btn-sm" onclick="openSignIn('Sign in to read and leave comments.')">Sign in to read and leave comments</button>`;
+    return;
+  }
   container.innerHTML = '<div style="color:var(--text4);font-size:12px;padding:1rem 0">Loading comments…</div>';
 
   let comments = [];

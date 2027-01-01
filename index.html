@@ -23,7 +23,7 @@
 <!-- ════════════════════════════════════════════
      AUTH SCREEN
      ════════════════════════════════════════════ -->
-<div id="screen-auth">
+<div id="screen-auth" class="hidden">
   <div class="wordmark">Circuits Practice</div>
   <div class="auth-card">
     <div class="auth-tabs">
@@ -1233,6 +1233,13 @@
   </div>
 
 </div><!-- /screen-app -->
+
+<!-- Shown until one of the screens above is revealed -->
+<style>
+#screen-boot { padding: 40vh 1rem 0; text-align: center; color: var(--text3); }
+#screen-auth:not(.hidden) ~ #screen-boot, #screen-verify:not(.hidden) ~ #screen-boot, #screen-app:not(.hidden) ~ #screen-boot { display: none; }
+</style>
+<div id="screen-boot">Loading…</div>
 
 <!-- ════════════════════════════════════════════
      SCRIPTS

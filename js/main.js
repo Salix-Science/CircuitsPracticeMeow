@@ -35,6 +35,7 @@ const featureScripts = [
   'js/adminlog.js',
   'js/mountaineditor.js',
   'js/clearstudents.js',
+  'js/guest.js',
 ];
 
 function loadScript(src) {
