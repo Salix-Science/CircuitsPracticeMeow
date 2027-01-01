@@ -1,4 +1,4 @@
-console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-grades');
+console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-login');
 
 /* firebase.js — Firebase initialisation + DB layer
    All other JS files call saveDB() / loadDB() / window.S / window.DB
@@ -66,7 +66,7 @@ const firebaseConfig = {
 // The #screen-verify UI and its handlers (resendVerificationEmail,
 // checkVerificationAndContinue, verifySignOutAndReturn) are left in place and
 // still work — they're simply never reached while this is false.
-const VERIFY_BUILD_TAG  = 'fb-2027-01-01-grades';
+const VERIFY_BUILD_TAG  = 'fb-2027-01-01-login';
 const VERIFY_REQUIRED   = false;
 
 // Debug helper — set window.VERIFY_DEBUG = false in console to silence.
@@ -843,11 +843,26 @@ window.setAuthTab = function(t, el) {
   document.getElementById('auth-register').classList.toggle('hidden', t !== 'register');
 };
 
+const BAD_LOGIN = ['auth/user-not-found', 'auth/invalid-credential', 'auth/wrong-password', 'auth/invalid-email'];
+let _loginBusy = false;
+
+// Accounts made with a real email can't be found from a username in the browser.
+// The server checks the password, then tells us which email to sign in with.
+async function _emailForUsername(username, password) {
+  acctdbg('no old-style login for that username — asking the server');
+  const { getFunctions, httpsCallable } = await import(
+    'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js'
+  );
+  const res = await httpsCallable(getFunctions(app, 'us-central1'), 'loginWithUsername')({ username, password });
+  return res.data.email;
+}
+
 window.doLogin = async function() {
+  if (_loginBusy) return;
   hideAuthErr('l-err');
   const idRaw = document.getElementById('l-user').value.trim();
   const pass  = document.getElementById('l-pass').value;
-  if (!idRaw || !pass) { showAuthErr('l-err', 'Enter your email and password.'); return; }
+  if (!idRaw || !pass) { showAuthErr('l-err', 'Enter your username or email, and your password.'); return; }
 
   let loginEmail;
 
@@ -864,19 +879,33 @@ window.doLogin = async function() {
     }
   }
 
+  const isEmail = idRaw.includes('@');
+  const btn = document.querySelector('#auth-login .btn-accent');
+  _loginBusy = true;
+  if (btn) btn.disabled = true;
   try {
-    await signInWithEmailAndPassword(auth, loginEmail, pass);
+    try {
+      await signInWithEmailAndPassword(auth, loginEmail, pass);
+    } catch(e) {
+      if (isEmail || !BAD_LOGIN.includes(e.code)) throw e;
+      await signInWithEmailAndPassword(auth, await _emailForUsername(idRaw, pass), pass);
+    }
     // onAuthStateChanged handles the rest
   } catch(e) {
-    if (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-credential' ||
-        e.code === 'auth/wrong-password'  || e.code === 'auth/invalid-email') {
-      if (idRaw.includes('@')) {
-        localStorage.removeItem('cp_legacy_' + idRaw.toLowerCase());
-      }
+    console.warn('[doLogin] FAILED:', e.code);
+    if (e.code === 'functions/resource-exhausted') {
+      showAuthErr('l-err', e.message);
+    } else if (!isEmail && (BAD_LOGIN.includes(e.code) || String(e.code).startsWith('functions/'))) {
+      showAuthErr('l-err', 'Username or password incorrect. Check the capitals, or sign in with your email.');
+    } else if (BAD_LOGIN.includes(e.code)) {
+      localStorage.removeItem('cp_legacy_' + idRaw.toLowerCase());
       showAuthErr('l-err', 'Email or password incorrect.');
     } else {
       showAuthErr('l-err', e.message);
     }
+  } finally {
+    _loginBusy = false;
+    if (btn) btn.disabled = false;
   }
 };
 
