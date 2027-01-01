@@ -1,4 +1,4 @@
-console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-guest');
+console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-records');
 
 /* firebase.js — Firebase initialisation + DB layer
    All other JS files call saveDB() / loadDB() / window.S / window.DB
@@ -66,7 +66,7 @@ const firebaseConfig = {
 // The #screen-verify UI and its handlers (resendVerificationEmail,
 // checkVerificationAndContinue, verifySignOutAndReturn) are left in place and
 // still work — they're simply never reached while this is false.
-const VERIFY_BUILD_TAG  = 'fb-2027-01-01-guest';
+const VERIFY_BUILD_TAG  = 'fb-2027-01-01-records';
 const VERIFY_REQUIRED   = false;
 
 // Debug helper — set window.VERIFY_DEBUG = false in console to silence.
@@ -424,11 +424,10 @@ window.saveDB = async function() {
   const uid = window.S.uid;
   if (!uid) return;
 
-  // Always save current user's own profile (allowed for all users)
-  const u = window.DB.users[window.S.user];
-  if (u) {
-    await setDoc(doc(db, 'users', uid), u, { merge: true });
-  }
+  // Always save current user's own profile (allowed for all users). Goes through
+  // the saveUserOnly whitelist: writing the whole in-memory copy would include
+  // server-owned fields, which firestore.rules refuses.
+  await window.saveUserOnly();
 
   // Shared data writes are admin-only — Firestore rules enforce this too,
   // but we guard here to avoid noisy permission-denied errors in the console.
@@ -475,12 +474,12 @@ window.saveUserOnly = async function() {
   if (!u) { console.warn('saveUserOnly: no user object'); return; }
 
   // Whitelist exact fields and enforce types before writing.
-  // IMPORTANT — assignAttempts is deliberately EXCLUDED from this payload.
-  // The Cloud Function owns assignAttempts via atomic FieldValue.increment().
-  // Writing the whole map here via setDoc({ merge:true }) replaces the entire
-  // Firestore map field, stomping any increments the CF wrote between the last
-  // page load and now. Instead we write assignAttempts keys individually via
-  // updateDoc with dot-notation paths (see below), which is truly non-destructive.
+  // This list must match the users update rule in firestore.rules. One field
+  // that isn't allowed there makes the whole write fail.
+  //
+  // IMPORTANT — assignSubmissions and assignAttempts are deliberately EXCLUDED.
+  // They are grades: only the submitAssignment Cloud Function writes them. The
+  // in-memory copies are for display.
   //
   // attemptLog is also excluded — it is written exclusively via logAttempt →
   // arrayUnion, which appends atomically.
@@ -488,8 +487,6 @@ window.saveUserOnly = async function() {
     scores:            (u.scores && typeof u.scores === 'object') ? u.scores : {},
     streak:            (Number.isFinite(parseInt(u.streak)) && parseInt(u.streak) >= 0)
                          ? parseInt(u.streak) : 0,
-    assignSubmissions: (u.assignSubmissions && typeof u.assignSubmissions === 'object')
-                         ? u.assignSubmissions : {},
     notifPrefs:        (u.notifPrefs && typeof u.notifPrefs === 'object')
                          ? {
                              email:         typeof u.notifPrefs.email === 'string'
@@ -509,31 +506,6 @@ window.saveUserOnly = async function() {
   } catch(e) {
     console.error('saveUserOnly failed:', e.code, e.message);
     throw e;
-  }
-
-  // Write assignAttempts using dot-notation updateDoc so each key is written
-  // independently. This is safe to do alongside the CF's increment() because
-  // we only ever write keys the client already knows about — and we always
-  // take the max so we can never reduce a count the CF has already advanced.
-  if (u.assignAttempts && typeof u.assignAttempts === 'object') {
-    const keys = Object.keys(u.assignAttempts);
-    if (keys.length > 0) {
-      const dotUpdates = {};
-      for (const [k, v] of Object.entries(u.assignAttempts)) {
-        if (typeof k !== 'string' || k.length > 200) continue;
-        const n = parseInt(v, 10);
-        if (Number.isFinite(n) && n >= 0 && n <= 9999) {
-          dotUpdates[`assignAttempts.${k}`] = n;
-        }
-      }
-      if (Object.keys(dotUpdates).length > 0) {
-        try {
-          await updateDoc(doc(db, 'users', uid), dotUpdates);
-        } catch(e) {
-          console.warn('saveUserOnly: assignAttempts dot-update failed:', e.code, e.message);
-        }
-      }
-    }
   }
 };
 
@@ -950,37 +922,25 @@ window.doRegister = async function() {
   if (pass !== pass2) { showAuthErr('r-err', 'Passwords do not match.'); return; }
 
   let cred = null;
+  let registered = false;
   try {
-    // Firestore rules require request.auth != null to read/query 'users',
-    // so we must create (and thus sign in) the Auth account BEFORE checking
-    // uniqueness. If the username turns out to be taken, we roll back by
-    // deleting the just-created Auth account so no orphan is left behind.
+    // The registerUser Cloud Function checks the username and creates the
+    // profile, because students can't read or create user records themselves.
+    // It needs a signed-in caller, so the Auth account comes first and is
+    // rolled back in the catch below if the function refuses.
     window._suppressAuthObserver = true;
     console.log('[doRegister] observer suppressed — creating Firebase Auth account…');
 
     cred = await createUserWithEmailAndPassword(auth, email, pass);
     console.log('[doRegister] Auth account created — uid:', cred.user.uid);
 
-    console.log('[doRegister] checking username uniqueness (now authenticated)…');
-    const dupSnap = await getDocs(query(collection(db, 'users'), where('username', '==', username)));
-    console.log('[doRegister] uniqueness check — matches found:', dupSnap.size);
-
-    if (!dupSnap.empty) {
-      console.warn('[doRegister] username taken — rolling back Auth account:', cred.user.uid);
-      await cred.user.delete();
-      console.log('[doRegister] rollback complete — Auth account deleted');
-      window._suppressAuthObserver = false;
-      showAuthErr('r-err', 'That username is already taken.');
-      return;
-    }
-
-    console.log('[doRegister] writing Firestore profile…');
-    await setDoc(doc(db, 'users', cred.user.uid), {
-      username, isAdmin: false, scores: {}, probScores: {}, streak: 0,
-      assignSubmissions: {}, assignAttempts: {}, selfRegistered: true,
-      notifPrefs: { email, posts: true, announcements: true, assignments: true },
-    });
-    console.log('[doRegister] Firestore profile written OK');
+    console.log('[doRegister] calling registerUser…');
+    const { getFunctions, httpsCallable } = await import(
+      'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js'
+    );
+    await httpsCallable(getFunctions(app, 'us-central1'), 'registerUser')({ username });
+    registered = true;
+    console.log('[doRegister] profile created by server');
 
     if (!VERIFY_REQUIRED) {
       // Verification disabled — go straight into the app. The auth observer is
@@ -1028,10 +988,20 @@ window.doRegister = async function() {
     document.getElementById('verify-email-addr').textContent = email;
     console.log('[doRegister] showing #screen-verify — DONE');
   } catch (e) {
-    window._suppressAuthObserver = false;
     console.error('[doRegister] FAILED:', e.code, e.message);
+    if (cred && !registered) {
+      // Leave nothing behind, so they can try again with the same email. The
+      // profile delete covers a reply that got lost after the server wrote it.
+      console.warn('[doRegister] rolling back Auth account:', cred.user.uid);
+      await deleteDoc(doc(db, 'users', cred.user.uid)).catch(() => {});
+      await cred.user.delete().catch(e2 => console.error('[doRegister] rollback FAILED:', e2.code, e2.message));
+    }
+    window._suppressAuthObserver = false;
     if (e.code === 'auth/email-already-in-use') {
       showAuthErr('r-err', 'That email is already registered — try signing in instead.');
+    } else if (['functions/internal', 'functions/not-found', 'functions/unavailable', 'functions/deadline-exceeded'].includes(e.code)) {
+      // Usually means registerUser isn't deployed.
+      showAuthErr('r-err', "Registration isn't working right now, and no account was created. Try again later.");
     } else {
       showAuthErr('r-err', e.message);
     }
@@ -1318,7 +1288,7 @@ window.deleteUser = async function(uid, username) {
 // Creating a user signs the browser in AS that user, so the admin has to be
 // signed back in afterwards. Check the password BEFORE creating anything: a typo
 // used to leave a stray account behind and sign the admin out.
-const ACCOUNTS_BUILD_TAG = 'acct-2026-12-22-a';
+const ACCOUNTS_BUILD_TAG = 'acct-2027-01-01-a';
 if (window.ACCT_DEBUG === undefined) window.ACCT_DEBUG = true;
 function acctdbg(...a) { if (window.ACCT_DEBUG) console.log('[accounts]', ...a); }
 console.log('[BUILD] firebase.js account tools — build tag:', ACCOUNTS_BUILD_TAG);
@@ -1371,13 +1341,13 @@ window.adminCreateUser = async function() {
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, pass);
     createdUid = cred.user.uid;
+    // createUser signed us in as the student. Sign back in BEFORE writing the
+    // profile: firestore.rules only lets an admin create one.
+    await signInWithEmailAndPassword(auth, adminEmail, adminPass);
     await setDoc(doc(db, 'users', createdUid), {
-      username, isAdmin: false, scores:{}, probScores:{}, streak:0, assignSubmissions:{},
+      username, isAdmin, scores:{}, probScores:{}, streak:0, assignSubmissions:{},
       notifPrefs: { email, posts:true, announcements:true, assignments:true },
     });
-    await signInWithEmailAndPassword(auth, adminEmail, adminPass);
-    // Granted by the admin, not by the new account writing its own role.
-    if (isAdmin) await setDoc(doc(db, 'users', createdUid), { isAdmin: true }, { merge: true });
     acctdbg('created', username, createdUid, '· admin:', isAdmin);
     logAdminAction('create_account', { uid: createdUid, username, isAdmin, hasEmail: true }).catch(() => {});
     ok.textContent = `"${username}" created. Email: ${email} — Password: ${pass}`;
@@ -1511,33 +1481,44 @@ window.batchCreateUsers = async function() {
 
     const pass = _batchGenPassword();
     let newUid = null;
+    let reason = '';
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, pass);
-      await setDoc(doc(db, 'users', cred.user.uid), {
-        username: name,
-        isAdmin:  false,
-        scores: {}, probScores: {}, streak: 0, assignSubmissions: {},
-        notifPrefs: { email, posts: true, announcements: true, assignments: true },
-      });
-      newUid = cred.user.uid;
-      created.push({ name, email, pass });
-      existingEmails.add(email);
-      addLog(`  → Created.`, 'var(--green)');
+      newUid = (await createUserWithEmailAndPassword(auth, email, pass)).user.uid;
     } catch(e) {
-      const reason = e.code === 'auth/email-already-in-use'
+      reason = e.code === 'auth/email-already-in-use'
         ? 'Email already in use'
         : (e.message || String(e));
-      addLog(`  → Failed: ${reason}`, 'var(--red)');
-      failed.push({ name, email, reason });
     }
 
+    // Creating the login signed us in as the student. Get back to the admin
+    // account first: firestore.rules only lets an admin create a profile.
     try {
       await signInWithEmailAndPassword(auth, adminEmail, adminPass);
-      // Logged after signing back in: the audit log only accepts admin writes.
-      if (newUid) logAdminAction('batch_create_account', { uid: newUid, username: name, email }).catch(() => {});
     } catch(e) {
       addLog(`FATAL: Could not re-authenticate as admin — stopping. (${e.message})`, 'var(--red)');
+      failed.push({ name, email, reason: reason || 'Login was created, but not its profile' });
       break;
+    }
+
+    if (newUid) {
+      try {
+        await setDoc(doc(db, 'users', newUid), {
+          username: name,
+          isAdmin:  false,
+          scores: {}, probScores: {}, streak: 0, assignSubmissions: {},
+          notifPrefs: { email, posts: true, announcements: true, assignments: true },
+        });
+        logAdminAction('batch_create_account', { uid: newUid, username: name, email }).catch(() => {});
+        created.push({ name, email, pass });
+        existingEmails.add(email);
+        addLog(`  → Created.`, 'var(--green)');
+      } catch(e) {
+        reason = `Login was created, but not its profile: ${e.message || e}`;
+      }
+    }
+    if (reason) {
+      addLog(`  → Failed: ${reason}`, 'var(--red)');
+      failed.push({ name, email, reason });
     }
   }
   window._suppressAuthObserver = false;

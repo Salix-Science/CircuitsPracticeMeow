@@ -336,3 +336,6 @@ exports.sendCustomPasswordReset = onCall({ enforceAppCheck: false, cors: true },
   }
   return { ok: true };
 });
+
+// Registration lives in its own file so it deploys without touching the rest.
+exports.registerUser = require('./register').registerUser;
