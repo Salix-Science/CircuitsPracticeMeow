@@ -556,7 +556,7 @@ window.checkMainAnswer = function checkMainAnswer() {
     fb.style.display = 'block';
     document.getElementById('main-check')?.setAttribute('disabled', '');
     // Show difficulty rating for non-admins after solving
-    if (!isAdmin && p.probId) showDifficultyRating(p.probId);
+    if (!isAdmin && !window.S.guest && p.probId) showDifficultyRating(p.probId);
 
   } else if (noMore) {
     fb.className = 'feedback wrong';

@@ -1,4 +1,4 @@
-console.log('[BUILD] firebase.js loaded — build tag: fb-2026-09-01-noverify');
+console.log('[BUILD] firebase.js loaded — build tag: fb-2027-01-01-guest');
 
 /* firebase.js — Firebase initialisation + DB layer
    All other JS files call saveDB() / loadDB() / window.S / window.DB
@@ -66,7 +66,7 @@ const firebaseConfig = {
 // The #screen-verify UI and its handlers (resendVerificationEmail,
 // checkVerificationAndContinue, verifySignOutAndReturn) are left in place and
 // still work — they're simply never reached while this is false.
-const VERIFY_BUILD_TAG  = 'fb-2026-09-01-noverify';
+const VERIFY_BUILD_TAG  = 'fb-2027-01-01-guest';
 const VERIFY_REQUIRED   = false;
 
 // Debug helper — set window.VERIFY_DEBUG = false in console to silence.
@@ -354,6 +354,20 @@ async function loadSharedData() {
               '| posts:', window.DB.posts.length,
               '| sections:', window.DB.sections.length);
 
+  await loadCategories();
+
+  // Merge rating aggregates onto problem objects
+  const ratingsMap = {};
+  toArray(ratingSnap).forEach(r => { ratingsMap[r.id] = r; });
+  window.DB.problems.forEach(p => {
+    const r = ratingsMap[p.id];
+    if (r) { p.ratingAvg = r.avg; p.ratingCount = r.count; }
+  });
+  window.DB.problems.forEach(p => { if (p.enabled === undefined) p.enabled = true; });
+}
+
+// Shared with guest.js, which loads public content without signing in.
+async function loadCategories() {
   // Blog categories — read separately and defensively. If this doc is missing
   // OR the Firestore rules deny reading it, we fall back to defaults instead of
   // letting the whole app fail to load.
@@ -372,16 +386,8 @@ async function loadSharedData() {
   } catch(e) {
     console.warn('blogCategories read failed — using default categories:', e.code || e.message);
   }
-
-  // Merge rating aggregates onto problem objects
-  const ratingsMap = {};
-  toArray(ratingSnap).forEach(r => { ratingsMap[r.id] = r; });
-  window.DB.problems.forEach(p => {
-    const r = ratingsMap[p.id];
-    if (r) { p.ratingAvg = r.avg; p.ratingCount = r.count; }
-  });
-  window.DB.problems.forEach(p => { if (p.enabled === undefined) p.enabled = true; });
 }
+window._loadCategories = loadCategories;
 
 // ── Load this user's profile ──────────────────
 async function loadUserProfile(uid) {
@@ -571,6 +577,12 @@ window.addEventListener('beforeunload', () => {
   if (_attemptQueue.length && window.S.uid) {
     _flushAttemptLog();
   }
+});
+
+// beforeunload often fires too late for the write to leave the browser. Hiding
+// the tab (switching, closing, locking a phone) is the last reliable moment.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && window.S.uid) _flushAttemptLog();
 });
 
 // Save just the homepage config
@@ -995,6 +1007,7 @@ window.doRegister = async function() {
       window.S.user      = profile.username;
       window.S.isAdmin   = !!profile.isAdmin;
       window.S.authEmail = cred.user.email || '';
+      window.endGuest?.(cred.user.uid, profile);
 
       await loadSharedData();
       vdbg('[doRegister] shared data loaded — problems:', window.DB?.problems?.length,
@@ -1066,6 +1079,7 @@ window.checkVerificationAndContinue = async function() {
     window.S.user      = profile.username;
     window.S.isAdmin    = !!profile.isAdmin;
     window.S.authEmail = auth.currentUser.email || '';
+    window.endGuest?.(auth.currentUser.uid, profile);
     await loadSharedData();
     const go = () => enterApp();
     if (window._appReady) go(); else window._pendingAuthUser = go;
@@ -1080,12 +1094,15 @@ window.checkVerificationAndContinue = async function() {
 window.verifySignOutAndReturn = async function() {
   console.log('[verifySignOutAndReturn] signing out unverified user');
   window._suppressAuthObserver = false;
+  window._holdAuthScreen = true;   // they want another account, not guest mode
   await signOut(auth);
   document.getElementById('screen-verify').classList.add('hidden');
   document.getElementById('screen-auth').classList.remove('hidden');
 };
 
 window.doLogout = async function() {
+  // Solves are queued for up to 60s. Write them while we still have a uid.
+  await _flushAttemptLog();
   await signOut(auth);
   // onAuthStateChanged handles UI reset
 };
@@ -1102,6 +1119,8 @@ onAuthStateChanged(auth, async (firebaseUser) => {
     const profile = await loadUserProfile(firebaseUser.uid);
     if (!profile) {
       console.error('[authObserver] loadUserProfile returned null — signing out');
+      window._holdAuthScreen = true;
+      showAuthErr('l-err', "Your profile couldn't be loaded. Try signing in again.");
       await signOut(auth);
       return;
     }
@@ -1136,6 +1155,7 @@ onAuthStateChanged(auth, async (firebaseUser) => {
     window.S.user    = profile.username;
     window.S.isAdmin = !!profile.isAdmin;
     window.S.authEmail = firebaseUser.email || '';
+    window.endGuest?.(firebaseUser.uid, profile);
 
     console.log('[authObserver] window.S set — user:', window.S.user,
                 '| isAdmin:', window.S.isAdmin,
@@ -1168,17 +1188,32 @@ onAuthStateChanged(auth, async (firebaseUser) => {
     }
 
   } else {
-    console.log('[authObserver] user signed out');
-    window.S.user    = null;
-    window.S.isAdmin = false;
-    window.S.uid     = null;
+    const wasSignedIn = !!window.S.uid;
+    console.log('[authObserver] no user — wasSignedIn:', wasSignedIn, '| guest:', !!window.S.guest,
+                '| hold:', !!window._holdAuthScreen);
     window._pendingAuthUser = null;
-    track('logout');
-    try { if (analytics) setUserId(analytics, null); } catch(e) {}
-    document.getElementById('screen-app').classList.add('hidden');
-    document.getElementById('screen-auth').classList.remove('hidden');
-    ['l-user','l-pass'].forEach(id => document.getElementById(id).value = '');
-    hideAuthErr('l-err');
+
+    if (wasSignedIn) {
+      // Reload rather than reset field by field, so no grades, drafts or solve
+      // marks from the account are left in memory for the next person.
+      window.S.uid = null;
+      track('logout');
+      try { if (analytics) setUserId(analytics, null); } catch(e) {}
+      location.reload();
+      return;
+    }
+    if (window.S.guest) return;    // already in; leave whatever screen is open
+
+    const showAuth = () => {
+      document.getElementById('screen-app').classList.add('hidden');
+      document.getElementById('screen-auth').classList.remove('hidden');
+    };
+    if (window._holdAuthScreen) { window._holdAuthScreen = false; showAuth(); return; }
+
+    // startGuest() lives in guest.js. If that file failed to load, fall back to
+    // the sign-in screen.
+    const go = () => (window.startGuest ? window.startGuest() : showAuth());
+    if (window._appReady) go(); else window._pendingAuthUser = go;
   }
 });
 

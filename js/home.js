@@ -127,15 +127,15 @@ window.renderHomepage = function renderHomepage() {
 
   wrap.innerHTML = `
     <div class="home-outer">
-      <div class="home-hero">
+      ${window.S.guest ? window.guestHomeHTML() : `<div class="home-hero">
         <div class="home-hero-title">Welcome back, ${escHtml(window.S.user)}</div>
         <div class="home-hero-sub">Circuits Practice</div>
       </div>
-      ${statsHTML}
+      ${statsHTML}`}
       ${bannerHTML}
       ${assignHTML}
       ${postsHTML}
-      ${!postsHTML && !assignHTML && !bannerHTML ? '<div style="color:var(--text4);text-align:center;padding:3rem;font-size:13px">Nothing to show yet — check back soon.</div>' : ''}
+      ${!window.S.guest && !postsHTML && !assignHTML && !bannerHTML ? '<div style="color:var(--text4);text-align:center;padding:3rem;font-size:13px">Nothing to show yet — check back soon.</div>' : ''}
     </div>`;
   } catch(e) {
     console.error('renderHomepage crashed:', e);
