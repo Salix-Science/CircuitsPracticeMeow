@@ -19,7 +19,7 @@
   function clrsdbg(...a) { if (window.CLRS_DEBUG) console.log('[clear-students]', ...a); }
   console.log('[BUILD] clearstudents.js loaded — build tag:', CLEARSTUDENTS_BUILD_TAG);
 
-  let _students = [];        // [{ uid, data }] raw docs: sanitizeUser drops manualGrades
+  let _students = [];        // [{ uid, data }] raw docs, so the backup keeps every field
   let _picked = new Set();   // uids to delete
   let _backedUp = '';        // selection the last backup covered
   let _running = false;

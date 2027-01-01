@@ -14,6 +14,8 @@ const { getAuth }            = require('firebase-admin/auth');
 initializeApp();
 const db = getFirestore();
 
+const GRADER_BUILD_TAG = 'grader-2027-01-01-a';
+
 // ─────────────────────────────────────────────
 // Shared helpers
 // ─────────────────────────────────────────────
@@ -117,8 +119,7 @@ exports.submitAssignment = onCall({ enforceAppCheck: false, cors: true }, async 
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'You must be signed in to submit.');
   }
-  const uid      = request.auth.uid;
-  const username = request.auth.token?.email?.replace('@circuitspractice.app', '') || uid;
+  const uid = request.auth.uid;
 
   // ── Input validation ──
   const { assignId, probId, inputs } = request.data || {};
@@ -158,100 +159,110 @@ exports.submitAssignment = onCall({ enforceAppCheck: false, cors: true }, async 
   if (!probSnap.exists) throw new HttpsError('not-found', 'Problem definition not found.');
   const prob = probSnap.data();
 
-  // ── Load user doc ──
-  const userRef  = db.collection('users').doc(uid);
-  const userSnap = await userRef.get();
-  if (!userSnap.exists) throw new HttpsError('not-found', 'User profile not found.');
-  const userData = userSnap.data();
+  const maxAtt  = parseInt(prob.maxAttempts) || 0;
+  const userRef = db.collection('users').doc(uid);
 
-  // ── Attempt-limit check ──
-  const varKey        = `${assignId}-${probId}-${username}`;
-  const maxAtt        = parseInt(prob.maxAttempts) || 0;
-  const existingAttempts = (userData.assignAttempts || {})[varKey] || 0;
+  // ── Check, grade and write in one transaction ──
+  // Reading the attempt count and raising it together means several submits
+  // fired at once can't all slip in under the limit.
+  return db.runTransaction(async (txn) => {
+    const userSnap = await txn.get(userRef);
+    if (!userSnap.exists) throw new HttpsError('not-found', 'User profile not found.');
+    const userData = userSnap.data();
 
-  if (maxAtt > 0 && existingAttempts >= maxAtt) {
-    throw new HttpsError(
-      'failed-precondition',
-      `No attempts remaining (${maxAtt}/${maxAtt} used).`
-    );
-  }
+    // varKey picks the student's numbers, so it MUST match assignments.js:
+    // assignId-probId-username, where username is the profile's. Building it
+    // from the login email graded students against someone else's numbers
+    // unless their email happened to be username@circuitspractice.app.
+    const varKey           = `${assignId}-${probId}-${userData.username || uid}`;
+    const existingAttempts = (userData.assignAttempts || {})[varKey] || 0;
+    console.log('[submitAssignment]', GRADER_BUILD_TAG, '— uid:', uid, '| varKey:', varKey,
+                '| attempts:', existingAttempts, '/', maxAtt || 'unlimited');
 
-  // ── Already submitted? ──
-  const existingSub = (userData.assignSubmissions || {})[assignId]?.[probId];
-  if (existingSub) {
-    // Idempotent: return the stored result rather than re-evaluating
+    // ── Attempt-limit check ──
+    if (maxAtt > 0 && existingAttempts >= maxAtt) {
+      throw new HttpsError(
+        'failed-precondition',
+        `No attempts remaining (${maxAtt}/${maxAtt} used).`
+      );
+    }
+
+    // ── Already submitted? ──
+    const existingSub = (userData.assignSubmissions || {})[assignId]?.[probId];
+    if (existingSub) {
+      // Idempotent: return the stored result rather than re-evaluating
+      return {
+        allOk:        existingSub.correct,
+        locked:       true,
+        details:      (existingSub.details || []).map(d => ({ label: d.label, ok: d.ok, unit: d.unit })),
+        attemptsUsed: existingAttempts,
+        attemptsMax:  maxAtt,
+      };
+    }
+
+    // ── Generate expected answers server-side ──
+    const { answers } = genSeededVariant(prob, varKey);
+
+    if (inputs.length !== answers.length) {
+      throw new HttpsError(
+        'invalid-argument',
+        `Expected ${answers.length} answer(s), got ${inputs.length}.`
+      );
+    }
+
+    // ── Grade ──
+    const details = answers.map((a, i) => {
+      const raw = inputs[i];
+      const tol = Math.abs(a.answer) * (a.tol || 0.02) + 0.001;
+      const ok  = Math.abs(raw - a.answer) <= tol;
+      return { label: a.label, ok, submitted: rnd(raw, 4), answer: a.answer, unit: a.unit };
+    });
+    const allOk  = details.every(d => d.ok);
+    const used   = existingAttempts + 1;
+    const noMore = maxAtt > 0 && used >= maxAtt;
+    const locked = allOk || noMore;
+
+    // ── Write ──
+    // A merge, not update('assignAttempts.<varKey>'): a dot in the username
+    // would split that path, and the count would be stored where nothing reads it.
+    const updates = { assignAttempts: { [varKey]: FieldValue.increment(1) } };
+
+    if (locked) {
+      updates.assignSubmissions = { [assignId]: { [probId]: {
+        correct:   allOk,
+        late:      isLate || false,
+        timestamp: Date.now(),
+        // Expected answers are stored for admin review; client code ignores
+        // them unless isAdmin.
+        details: details.map(d => ({
+          label:     d.label,
+          ok:        d.ok,
+          submitted: d.submitted,
+          unit:      d.unit,
+          answer:    d.answer,
+        })),
+      } } };
+    }
+
+    txn.set(userRef, updates, { merge: true });
+    console.log('[submitAssignment] graded — allOk:', allOk, '| used:', used, '| locked:', locked);
+
+    // ── Response — never include expected answer when wrong and still has attempts ──
     return {
-      allOk:        existingSub.correct,
-      locked:       true,
-      details:      (existingSub.details || []).map(d => ({ label: d.label, ok: d.ok, unit: d.unit })),
-      attemptsUsed: existingAttempts,
-      attemptsMax:  maxAtt,
-    };
-  }
-
-  // ── Generate expected answers server-side ──
-  const { answers } = genSeededVariant(prob, varKey);
-
-  if (inputs.length !== answers.length) {
-    throw new HttpsError(
-      'invalid-argument',
-      `Expected ${answers.length} answer(s), got ${inputs.length}.`
-    );
-  }
-
-  // ── Grade ──
-  const details = answers.map((a, i) => {
-    const raw = inputs[i];
-    const tol = Math.abs(a.answer) * (a.tol || 0.02) + 0.001;
-    const ok  = Math.abs(raw - a.answer) <= tol;
-    return { label: a.label, ok, submitted: rnd(raw, 4), answer: a.answer, unit: a.unit };
-  });
-  const allOk  = details.every(d => d.ok);
-  const used   = existingAttempts + 1;
-  const noMore = maxAtt > 0 && used >= maxAtt;
-  const locked = allOk || noMore;
-
-  // ── Atomic write ──
-  const updates = {
-    [`assignAttempts.${varKey}`]: FieldValue.increment(1),
-  };
-
-  if (locked) {
-    updates[`assignSubmissions.${assignId}.${probId}`] = {
-      correct:   allOk,
-      late:      isLate || false,
-      timestamp: Date.now(),
-      // Store details without expected answers — client only needs ok/label/unit
+      allOk,
+      locked,
       details: details.map(d => ({
-        label:     d.label,
-        ok:        d.ok,
-        submitted: d.submitted,
-        unit:      d.unit,
-        // Store expected server-side for admin review; client code ignores it unless isAdmin
-        answer:    d.answer,
+        label: d.label,
+        ok:    d.ok,
+        unit:  d.unit,
+        // Only reveal expected answer when the problem is now locked (final)
+        ...(locked && !allOk ? { answer: d.answer } : {}),
       })),
+      attemptsUsed: used,
+      attemptsMax:  maxAtt,
+      late:         isLate || false,
     };
-  }
-
-  await userRef.update(updates);
-
-  // ── Response — never include expected answer when wrong and still has attempts ──
-  const responseDetails = details.map(d => ({
-    label: d.label,
-    ok:    d.ok,
-    unit:  d.unit,
-    // Only reveal expected answer when the problem is now locked (final)
-    ...(locked && !allOk ? { answer: d.answer } : {}),
-  }));
-
-  return {
-    allOk,
-    locked,
-    details:      responseDetails,
-    attemptsUsed: used,
-    attemptsMax:  maxAtt,
-    late:         isLate || false,
-  };
+  });
 });
 
 

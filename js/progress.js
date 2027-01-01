@@ -6,6 +6,9 @@
    - My Grades panel: posted manual grade columns (labs, attendance, etc.)
      plus all assignment scores — mirrors what the instructor sees */
 
+const PROGRESS_BUILD_TAG = 'prog-2027-01-01-a';
+console.log('[BUILD] progress.js loaded — build tag:', PROGRESS_BUILD_TAG);
+
 window.renderProgress = function renderProgress() {
   const el  = document.getElementById('progress-content');
   const u   = window.DB.users[window.S.user];
@@ -127,7 +130,8 @@ window.renderProgress = function renderProgress() {
 // ── My Grades panel builder ────────────────────────────────────────────────
 function _buildMyGrades(u, assignSubs, manualGrades) {
   const assigns    = window.DB.assignments || [];
-  const manualCols = (window.DB.manualGradeCols || []).filter(c => c.posted);
+  // Show a column once it is posted, or once this student's grade in it is.
+  const manualCols = (window.DB.manualGradeCols || []).filter(c => c.posted || manualGrades[c.id]?.posted);
 
   // Build rows: one per assignment + one per posted manual column
   const assignGradeRows = assigns.map(a => {
@@ -193,7 +197,8 @@ function _buildMyGrades(u, assignSubs, manualGrades) {
   });
 
   const manualRows = manualCols.map(col => {
-    const g   = manualGrades[col.id];
+    // A grade the instructor left "Hidden" shows as Pending, comment included.
+    const g   = manualGrades[col.id]?.posted ? manualGrades[col.id] : null;
     const has = g && g.score != null;
     const pct = has && col.maxScore > 0 ? Math.round(g.score / col.maxScore * 100) : null;
     const color = pct === null ? 'var(--text4)' : pct >= 90 ? 'var(--green)' : pct >= 70 ? 'var(--accent2)' : pct >= 60 ? 'var(--warn)' : 'var(--red)';
