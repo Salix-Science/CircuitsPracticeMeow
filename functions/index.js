@@ -416,5 +416,6 @@ exports.deleteUserAccount = onCall({ enforceAppCheck: false, cors: true }, async
   return { success: true, targetUid, targetUsername };
 });
 
-// Registration lives in its own file so it deploys without touching the rest.
-exports.registerUser = require('./register').registerUser;
+// These live in their own files so each deploys without touching the rest.
+exports.registerUser      = require('./register').registerUser;
+exports.loginWithUsername = require('./login').loginWithUsername;
